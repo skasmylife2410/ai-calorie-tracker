@@ -668,8 +668,18 @@ export function sameFood(itemName, description) {
   const mine = words(itemName);
   if (mine.length === 0) return false;
   const theirs = new Set(words(description));
-  return mine.every((w) => theirs.has(w));
+  if (!mine.every((w) => theirs.has(w))) return false;
+  // ...and USDA's main name (before the first comma, after a category like "Snacks") has to be
+  // this food: "grapes" was matched to "Grape leaves, canned" (same 69 kcal per 100 g), which
+  // swapped in the leaves' protein, fiber and 2,850 mg of brine sodium; "orange" would match
+  // "Orange juice" the same way.
+  const segments = String(description).split(",");
+  while (segments.length > 1 && words(segments[0]).every((w) => USDA_CATEGORY.has(w))) segments.shift();
+  const mineSet = new Set(mine);
+  return words(segments[0]).every((w) => mineSet.has(w));
 }
+// leading parts of USDA names that say which group a food is in, not what it is
+const USDA_CATEGORY = new Set(["snack", "beverage", "alcoholic", "cereal", "ready", "eat", "fast", "food", "restaurant", "candy", "candie", "babyfood", "infant", "formula", "fruit", "vegetable", "spice", "sauce", "soup", "fish", "school", "lunch", "pre", "prepared"].map(stem));
 
 /** The English name the AI gave for database lookups (the shown name may be in Spanish). */
 export const searchNameOf = (item) => String(item?.searchName || item?.name || "");

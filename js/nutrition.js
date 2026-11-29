@@ -844,14 +844,16 @@ export function sumMicros(list) {
 
 /**
  * Daily reference values, as limits (stay under) or goals (try to reach).
- * Sodium 2,300 mg and added sugar 50 g are the US Daily Values; saturated fat under 10% of
- * calories; fiber 14 g per 1,000 kcal; potassium 3,400 mg (men) / 2,600 mg (women).
+ * Sodium 2,300 mg (US Daily Value). Added sugar and saturated fat each under 10% of the day's
+ * calories (Dietary Guidelines): 50 g of sugar at 2,000 kcal, but 38 g for someone eating 1,500,
+ * where a flat 50 g let a quarter more through. Fiber 14 g per 1,000 kcal; potassium 3,400 mg
+ * (men) / 2,600 mg (women), the adequate intakes.
  */
 export function microTargets({ targetCalories = 2000, sex = "male" } = {}) {
   const kcal = Number(targetCalories) > 0 ? Number(targetCalories) : 2000;
   return {
     sodiumMg: { kind: "limit", value: 2300 },
-    addedSugarG: { kind: "limit", value: 50 },
+    addedSugarG: { kind: "limit", value: Math.round((kcal * 0.1) / 4) },
     satFatG: { kind: "limit", value: Math.round((kcal * 0.1) / 9) },
     fiberG: { kind: "goal", value: Math.round((kcal / 1000) * 14) },
     potassiumMg: { kind: "goal", value: normalizeSex(sex) === "female" ? 2600 : 3400 },

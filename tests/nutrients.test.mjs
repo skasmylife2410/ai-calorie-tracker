@@ -38,6 +38,8 @@ test("reference values follow the calorie target and sex", () => {
   assert.equal(m.fiberG.value, 28);
   assert.equal(m.potassiumMg.value, 3400);
   assert.equal(microTargets({ targetCalories: 1600, sex: "female" }).potassiumMg.value, 2600);
+  // added sugar follows the day's calories (10%), like saturated fat
+  assert.equal(microTargets({ targetCalories: 1500, sex: "female" }).addedSugarG.value, 38);
 });
 
 test("Open Food Facts: grams become mg, and salt stands in for missing sodium", () => {

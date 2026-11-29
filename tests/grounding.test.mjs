@@ -16,6 +16,16 @@ test("names: every main word of the food has to be in USDA's name", () => {
   assert.equal(sameFood("glass of milk", "Milk, whole, 3.25% milkfat"), true);
   // a qualifier USDA doesn't have means it's a different thing
   assert.equal(sameFood("chocolate croissant", "Croissants, butter"), false);
+  // the main name must be the food itself, not a part or product of it
+  assert.equal(sameFood("grapes", "Grape leaves, canned"), false);
+  assert.equal(sameFood("grapes", "Grapes, red or green (European type, such as Thompson seedless), raw"), true);
+  assert.equal(sameFood("orange", "Orange juice, raw"), false);
+  assert.equal(sameFood("orange juice", "Orange juice, raw"), true);
+  assert.equal(sameFood("banana", "Bananas, raw"), true);
+  assert.equal(sameFood("butter", "Butter oil, anhydrous"), false); // ghee: 876 kcal, not butter's 717
+  assert.equal(sameFood("butter", "Butter, salted"), true);
+  assert.equal(sameFood("cappuccino with water", "Beverages, coffee, instant, cappuccino flavor powder"), false);
+  assert.equal(sameFood("grilled chicken breast", "Chicken, broilers or fryers, breast, meat only, cooked, grilled"), true);
   assert.equal(sameFood("chocolate frosted cake donut", "Doughnuts, cake-type, chocolate, sugared or glazed"), false);
 });
 
