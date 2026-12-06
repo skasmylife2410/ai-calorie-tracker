@@ -298,7 +298,7 @@
     "email": "Email",
     "emailNone": "Not set",
     "emailButton": "Recovery email",
-    "emailWhy": "Used only to send you a reset link if you forget your password. Leave it empty to remove it.",
+    "emailWhy": "Used to send you a link if you forget your password, and to let you Continue with Google when it's a Google email. Leave it empty to remove it.",
     "emailPlaceholder": "you@example.com",
     "emailSaved": "Saved. You can now reset your password by email.",
     "emailRemoved": "Email removed.",
@@ -310,7 +310,13 @@
     "emailGateEmpty": "Enter your email.",
     "emailGateLater": "Not now",
     "emailGateGo": "Save and continue",
-    "sessionEnded": "You were signed out on this phone. Sign in again: the meals saved here are kept."
+    "sessionEnded": "You were signed out on this phone. Sign in again: the meals saved here are kept.",
+    "or": "or",
+    "googleNoAccount": "No Boca0 account uses {email} yet. Sign in with your username and password, then add this email in Profile › Recovery email — after that, Continue with Google works.",
+    "googleOff": "Google sign-in isn't set up yet. Use your username and password.",
+    "googleNameTitle": "Choose a username",
+    "googleNameSub": "Your account will use {email}. Your family sees your username in Us.",
+    "googleNameHint": "Letters, numbers, - and _. You can sign in with Google every time."
   },
   "day": {
     "meals": "Meals",

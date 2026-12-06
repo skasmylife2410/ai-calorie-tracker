@@ -3583,3 +3583,10 @@ body:has(.fullscreen-cover.visible, .sheet-panel.visible) .aid { opacity: 0; poi
 }
 /* room at the end of every list so the capsule never hides the last meal */
 html[data-ai-dock] .bottom-safe-spacer { height: 204px; }
+
+/* "or" + Continue with Google under the sign-in button (js/ui/google-login.js draws Google's own button) */
+.auth-or { display: flex; align-items: center; gap: 12px; margin: 18px 0 14px; color: var(--sc-secondary); font-size: 13px; }
+.auth-or::before, .auth-or::after { content: ""; flex: 1; height: 1px; background: var(--sc-secondary-15); }
+.auth-or[hidden] { display: none; }
+.auth-google { display: flex; justify-content: center; min-height: 0; color-scheme: normal; }
+.auth-google:empty { display: none; }

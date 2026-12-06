@@ -7,6 +7,7 @@
 import { biteMark, numberedHtml } from "./mark.js";
 import { setStoredToken, getStoredToken, takeSessionEnded } from "../net.js";
 import { t, currentLanguage } from "../i18n.js";
+import { mountGoogleButton } from "./google-login.js";
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -207,6 +208,7 @@ export function renderLogin(container, { mode = "login" } = {}) {
     let busy = false;
     let error = "";
     let notice = "";
+    let google = null; // { credential, email, suggestion } while a Google newcomer picks a username
     // the server stopped accepting this phone's sign-in: say so, and fill in who they were
     const sessionEnded = takeSessionEnded();
     let lastUser = "";
@@ -278,6 +280,7 @@ export function renderLogin(container, { mode = "login" } = {}) {
 
     const draw = () => {
       if (current === "forgot" || (current === "reset" && resetLinkToken())) return drawRecovery();
+      if (current === "googleName" && google) return drawGoogleName();
       const isSignup = current === "signup";
       container.innerHTML = `
         <div class="auth-screen">
@@ -307,6 +310,8 @@ export function renderLogin(container, { mode = "login" } = {}) {
             <button type="button" class="auth-submit" id="auth-submit" ${busy ? "disabled" : ""}>
               ${busy ? t("auth.working") : isSignup ? t("auth.createButton") : t("auth.signInButton")}
             </button>
+            ${!isSignup || linkCode ? `<div class="auth-or" id="auth-or" hidden><span>${t("auth.or")}</span></div>
+            <div class="auth-google" id="auth-google"></div>` : ""}
 
             <button type="button" class="auth-switch" id="auth-switch">
               ${isSignup ? t("auth.haveAccount") : t("auth.noAccount")}
@@ -371,7 +376,74 @@ export function renderLogin(container, { mode = "login" } = {}) {
         error = "";
         draw();
       });
+      const googleEl = container.querySelector("#auth-google");
+      if (googleEl) {
+        mountGoogleButton(googleEl, {
+          onCredential: (credential) => withGoogle(credential, { invite: linkCode || inviteEl?.value.trim() || "" }),
+          lang: currentLanguage() === "es" ? "es" : "en",
+          dark: document.documentElement.dataset.mode === "dark",
+        }).then((shown) => { const or = container.querySelector("#auth-or"); if (shown && or) or.hidden = false; });
+      }
       userEl.focus();
+    };
+
+    /** Signed in (or a new account made) with Google. */
+    const googleSignedIn = (out) => {
+      setStoredToken(out.token);
+      try { localStorage.setItem("snapcal.username", out.username); } catch { /* private mode */ }
+      // Google's name, offered to the profile once it exists (js/app.js), so nobody is nameless
+      if (out.created && out.name) { try { localStorage.setItem("snapcal.googleName", out.name); } catch { /* private mode */ } }
+      if (linkCode) history.replaceState(null, "", location.pathname);
+      resolve({ username: out.username, mustChange: false });
+    };
+
+    const withGoogle = async (credential, { invite = "", username = "", consent = false } = {}) => {
+      if (busy) return;
+      busy = true; error = "";
+      if (current === "googleName") drawGoogleName();
+      const out = await postAuth({ op: "google", credential, ...(invite ? { invite } : {}), ...(username ? { username, consent } : {}) });
+      busy = false;
+      if (out.ok) return googleSignedIn(out);
+      if (out.errorType === "needsUsername") {
+        google = { credential, email: out.email, suggestion: out.suggestion, invite };
+        current = "googleName";
+        return draw();
+      }
+      error = out.errorType === "noAccount" ? t("auth.googleNoAccount", { email: out.email ?? "" })
+        : out.errorType === "googleOff" ? t("auth.googleOff")
+        : out.message || t("errors.generic");
+      draw();
+    };
+
+    /** A new person (from an invite link) chose Google: pick a username and agree to the policy. */
+    const drawGoogleName = () => {
+      const typed = container.querySelector("#auth-gname")?.value;
+      container.innerHTML = `
+        <div class="auth-screen">
+          <div class="auth-card">
+            <div class="auth-brand">Boca0</div>
+            <h1 class="auth-title">${t("auth.googleNameTitle")}</h1>
+            <div class="auth-sub">${escapeHtml(t("auth.googleNameSub", { email: google.email ?? "" }))}</div>
+            <label class="auth-label" for="auth-gname">${t("auth.username")}</label>
+            <input id="auth-gname" class="auth-input" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username"
+                   value="${escapeHtml(typed ?? google.suggestion ?? "")}" />
+            <div class="auth-hint">${t("auth.googleNameHint")}</div>
+            <label class="consent-check"><input type="checkbox" id="auth-gconsent" /> <span>${t("privacy.agreeSignup")} <a href="/privacy.html" target="_blank" rel="noopener">${t("privacy.policyLink")}</a></span></label>
+            ${error ? `<div class="auth-error">${escapeHtml(error)}</div>` : ""}
+            <button type="button" class="auth-submit" id="auth-gcreate" ${busy ? "disabled" : ""}>${busy ? t("auth.working") : t("auth.createButton")}</button>
+            <button type="button" class="auth-switch" id="auth-gback">${t("auth.backToSignIn")}</button>
+          </div>
+        </div>`;
+      const go = () => {
+        const username = container.querySelector("#auth-gname").value.trim().toLowerCase();
+        const consent = container.querySelector("#auth-gconsent").checked;
+        if (!username) { error = t("auth.username"); return drawGoogleName(); }
+        if (!consent) { error = t("privacy.tickFirst"); return drawGoogleName(); }
+        withGoogle(google.credential, { invite: google.invite, username, consent });
+      };
+      container.querySelector("#auth-gcreate").addEventListener("click", go);
+      container.querySelector("#auth-gname").addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+      container.querySelector("#auth-gback").addEventListener("click", () => { google = null; current = linkCode ? "signup" : "login"; error = ""; draw(); });
     };
 
     draw();

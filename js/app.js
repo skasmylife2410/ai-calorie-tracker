@@ -357,8 +357,19 @@ function openFromUrl(href) {
 // Shell rendering
 // ---------------------------------------------------------------------------
 
+/** A new account made with Google starts with the name on that Google account (js/ui/login.js). */
+function adoptGoogleName() {
+  try {
+    const name = localStorage.getItem("snapcal.googleName");
+    if (!name) return;
+    localStorage.removeItem("snapcal.googleName");
+    if (!String(store.getProfile().displayName ?? "").trim()) store.setProfile({ displayName: name.slice(0, 40) });
+  } catch { /* private mode */ }
+}
+
 function renderShell() {
   if (hasProfile) watchAnalysis(); // the floating "analysing your meal" capsule (js/ui/ai-dock.js)
+  if (hasProfile) adoptGoogleName();
   if (!hasProfile) {
     appRoot.innerHTML = `<div class="screen scroll-view" id="onboarding-screen"></div>`;
     renderOnboarding(document.getElementById("onboarding-screen"), () => {

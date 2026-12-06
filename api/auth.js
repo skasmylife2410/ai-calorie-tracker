@@ -15,6 +15,12 @@
 // POST { op: "consent" }                 with session     -> { ok }   agrees to POLICY_VERSION
 // POST { op: "export" }                  with session     -> { ok, data }  everything stored
 // POST { op: "deleteAccount", password } with session     -> { ok }   removes it all
+// POST { op: "google", credential, invite?, username?, consent? } -> { ok, token, username }
+//                                                        "Continue with Google": the account linked
+//                                                        to that Google account, or whose recovery
+//                                                        email it is; a new one only with an invite
+//                                                        ({ errorType: "needsUsername" } asks for a name)
+// GET  ?op=config                                        -> { ok, googleClientId } (public)
 //
 // Sign-up needs a single-use invite link (api/invites.js), because the app sits on a public URL:
 // without one anyone who found the address could create an account. Only the admin makes links.
@@ -37,6 +43,7 @@ import { exportAccount, deleteAccount } from "./_account-data.js";
 import { verifiedUser, forgetAccount } from "./_auth.js";
 import { audit } from "./_audit.js";
 import crypto from "node:crypto";
+import { googleClientId, verifyGoogleToken, usernameFromEmail } from "./_google.js";
 
 const EMAIL_RE = /^[^\s@"<>()]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$/;
 const RESET_MINUTES = 30;
@@ -108,6 +115,10 @@ export function liveVersion() {
 export default async function handler(req, res) {
   if (req.method === "GET") {
     const op = req.query?.op ?? new URL(req.url ?? "/", "http://localhost").searchParams.get("op");
+    if (op === "config") {
+      res.setHeader?.("Cache-Control", "no-store");
+      return res.status(200).json({ ok: true, googleClientId: googleClientId() || null });
+    }
     if (op === "version") {
       res.setHeader?.("Cache-Control", "no-store");
       return res.status(200).json({ ok: true, version: liveVersion() });
@@ -218,6 +229,7 @@ export default async function handler(req, res) {
   if (op === "memberEmail") return memberEmail(req, res, body);
   if (op === "consent" || op === "export" || op === "deleteAccount") return accountOp(req, res, body, op);
   if (op === "reset") return resetPassword(req, res, body);
+  if (op === "google") return googleSignIn(req, res, body);
 
   const username = normalizeUsername(body.username);
   const password = String(body.password ?? "");
@@ -234,12 +246,7 @@ export default async function handler(req, res) {
       const viaShared = false;
       const linkProblem = await inviteProblem(invite);
       if (!viaShared && linkProblem) {
-        const why = {
-          used: "That invite link has already been used.",
-          expired: "That invite link has expired. Ask for a new one.",
-          revoked: "That invite link was cancelled.",
-        }[linkProblem] ?? "That invite code isn't right.";
-        return fail(res, linkProblem === "unknown" ? "badInvite" : `invite${linkProblem[0].toUpperCase()}${linkProblem.slice(1)}`, why);
+        return inviteFail(res, linkProblem);
       }
       const problem = passwordProblem(password, username);
       if (problem) return fail(res, problem, passwordMessage(problem));
@@ -252,18 +259,8 @@ export default async function handler(req, res) {
         return fail(res, "full", `This app is set up for ${limit} people and all ${limit} places are taken.`);
       }
 
-      if (!viaShared) {
-        // Claim the link BEFORE creating the account, in one conditional update: if two people
-        // open the same link at once, only one update matches "still unused", so only one gets in.
-        const claim = await fetch(`${restBase()}/rest/v1/snapcal_invites?code=eq.${encodeURIComponent(invite)}&used_by=is.null&revoked=eq.false`, {
-          method: "PATCH",
-          headers: restHeaders({ Prefer: "return=representation" }),
-          body: JSON.stringify({ used_by: username, used_at: new Date().toISOString() }),
-        });
-        const claimed = claim.ok ? await claim.json().catch(() => []) : [];
-        if (!Array.isArray(claimed) || claimed.length === 0) {
-          return fail(res, "inviteUsed", "That invite link has already been used.");
-        }
+      if (!viaShared && !(await claimInvite(invite, username))) {
+        return fail(res, "inviteUsed", "That invite link has already been used.");
       }
       const { salt, hash } = hashPassword(password);
       const now = new Date().toISOString();
@@ -347,6 +344,114 @@ export default async function handler(req, res) {
   } catch (err) {
     if (err?.code === "taken") return fail(res, "taken", "That username is already taken.");
     console.error("auth:", err);
+    return fail(res, "other", "Something went wrong. Try again.");
+  }
+}
+
+/** The reply for an invite link that can't be used. */
+function inviteFail(res, problem) {
+  const why = {
+    used: "That invite link has already been used.",
+    expired: "That invite link has expired. Ask for a new one.",
+    revoked: "That invite link was cancelled.",
+  }[problem] ?? "That invite code isn't right.";
+  return fail(res, problem === "unknown" ? "badInvite" : `invite${problem[0].toUpperCase()}${problem.slice(1)}`, why);
+}
+
+/**
+ * Claims an invite link for `username` BEFORE the account is created, in one conditional update:
+ * if two people open the same link at once, only one update matches "still unused".
+ */
+async function claimInvite(invite, username) {
+  const claim = await fetch(`${restBase()}/rest/v1/snapcal_invites?code=eq.${encodeURIComponent(invite)}&used_by=is.null&revoked=eq.false`, {
+    method: "PATCH",
+    headers: restHeaders({ Prefer: "return=representation" }),
+    body: JSON.stringify({ used_by: username, used_at: new Date().toISOString() }),
+  });
+  const claimed = claim.ok ? await claim.json().catch(() => []) : [];
+  return Array.isArray(claimed) && claimed.length > 0;
+}
+
+async function findUserBy(field, value) {
+  const params = new URLSearchParams({ select: "*", [field]: `eq.${value}`, limit: "1" });
+  const res = await fetch(`${restBase()}/rest/v1/snapcal_users?${params}`, { headers: restHeaders() });
+  if (!res.ok) throw new Error(`Supabase read failed (${res.status})`);
+  return (await res.json())[0] ?? null;
+}
+
+/**
+ * "Continue with Google". Google vouches for the email; the account is the one already linked to
+ * that Google account, or else the one whose recovery email it is (the same trust a reset link
+ * has: whoever reads that inbox can already reset the password). Linking is remembered by
+ * Google's permanent ID. Nobody new gets in without an invite link, exactly as with a password.
+ */
+async function googleSignIn(req, res, body) {
+  const clientId = googleClientId();
+  if (!clientId) return fail(res, "googleOff", "Google sign-in isn't set up yet.");
+  const ipKey = [`ip:${clientIp(req)}`];
+  if (await isLocked(ipKey)) return tooMany(res);
+
+  let who;
+  try {
+    who = await verifyGoogleToken(body.credential, { clientId });
+  } catch (err) {
+    console.error("google:", err);
+    return fail(res, "network", "Couldn't reach Google. Try again.");
+  }
+  if (!who) {
+    await recordFailure(ipKey);
+    audit("google.fail", { ip: clientIp(req) });
+    return fail(res, "badGoogle", "Google sign-in didn't work. Try again.");
+  }
+
+  try {
+    const linked = await findUserBy("google_sub", who.sub);
+    const user = linked ?? await findUserBy("email", who.email);
+    if (user) {
+      // the email belongs to this account, but a different Google account was linked to it
+      if (user.google_sub && user.google_sub !== who.sub) {
+        audit("google.mismatch", { user: user.username, ip: clientIp(req) });
+        return fail(res, "badGoogle", "This account is linked to a different Google account.");
+      }
+      if (!user.google_sub) {
+        await fetch(`${restBase()}/rest/v1/snapcal_users?username=eq.${encodeURIComponent(user.username)}&google_sub=is.null`, {
+          method: "PATCH", headers: restHeaders(), body: JSON.stringify({ google_sub: who.sub }),
+        });
+      }
+      audit("login.google", { user: user.username, ip: clientIp(req), ...(linked ? {} : { linked: true }) });
+      return res.status(200).json({ ok: true, token: createSession(user.username, undefined, { salt: user.salt }), username: user.username, mustChange: false });
+    }
+
+    // no account for this Google account: only an invite link creates one
+    const invite = String(body.invite ?? "").trim();
+    if (!invite) {
+      return res.status(200).json({ ok: false, errorType: "noAccount", email: who.email, message: `No Boca0 account uses ${who.email}. Sign in with your username and add this email in Profile, or ask for an invite.` });
+    }
+    const linkProblem = await inviteProblem(invite);
+    if (linkProblem) return inviteFail(res, linkProblem);
+
+    const username = normalizeUsername(body.username);
+    if (!body.username) {
+      return res.status(200).json({ ok: false, errorType: "needsUsername", email: who.email, suggestion: usernameFromEmail(who.email) });
+    }
+    if (!USERNAME_RE.test(username)) return fail(res, "badUsername", "Usernames are 2-40 characters: letters, numbers, - and _.");
+    if (body.consent !== true) return fail(res, "consent", "Please agree to the privacy policy to create an account.");
+    if (await getUser(username)) return fail(res, "taken", "That username is already taken.");
+    const limit = maxUsers();
+    if ((await countUsers()) >= limit) return fail(res, "full", `This app is set up for ${limit} people and all ${limit} places are taken.`);
+    if (!(await claimInvite(invite, username))) return fail(res, "inviteUsed", "That invite link has already been used.");
+
+    // no password of their own yet: a random one nobody knows ("Forgot password?" sets one)
+    const { salt, hash } = hashPassword(crypto.randomBytes(24).toString("base64url"));
+    const now = new Date().toISOString();
+    await writeUser({ username, salt, password_hash: hash, must_change: false, created_at: now, consent_version: POLICY_VERSION, consent_at: now, email: who.email, google_sub: who.sub });
+    const groupId = await inviteGroup(invite);
+    if (groupId) await addMembership(groupId, username);
+    audit("signup.google", { user: username, ip: clientIp(req) });
+    return res.status(200).json({ ok: true, token: createSession(username, undefined, { salt }), username, created: true, name: who.name || null });
+  } catch (err) {
+    if (err?.code === "taken") return fail(res, "taken", "That username is already taken.");
+    console.error("google:", err);
     return fail(res, "other", "Something went wrong. Try again.");
   }
 }

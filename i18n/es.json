@@ -298,7 +298,7 @@
     "email": "Correo",
     "emailNone": "Sin configurar",
     "emailButton": "Correo de recuperación",
-    "emailWhy": "Solo se usa para enviarte un enlace si olvidas tu contraseña. Déjalo vacío para quitarlo.",
+    "emailWhy": "Se usa para enviarte un enlace si olvidas tu contraseña, y para que puedas continuar con Google si es un correo de Google. Déjalo vacío para quitarlo.",
     "emailPlaceholder": "tu@ejemplo.com",
     "emailSaved": "Guardado. Ya puedes restablecer tu contraseña por correo.",
     "emailRemoved": "Correo eliminado.",
@@ -310,7 +310,13 @@
     "emailGateEmpty": "Escribe tu correo.",
     "emailGateLater": "Ahora no",
     "emailGateGo": "Guardar y continuar",
-    "sessionEnded": "Se cerró tu sesión en este teléfono. Vuelve a iniciar sesión: las comidas guardadas aquí se conservan."
+    "sessionEnded": "Se cerró tu sesión en este teléfono. Vuelve a iniciar sesión: las comidas guardadas aquí se conservan.",
+    "or": "o",
+    "googleNoAccount": "Ninguna cuenta de Boca0 usa {email} todavía. Inicia sesión con tu usuario y contraseña, y añade este correo en Perfil › Correo de recuperación: después podrás continuar con Google.",
+    "googleOff": "El inicio con Google aún no está activado. Usa tu usuario y contraseña.",
+    "googleNameTitle": "Elige tu usuario",
+    "googleNameSub": "Tu cuenta usará {email}. Tu familia ve tu usuario en Nosotros.",
+    "googleNameHint": "Letras, números, - y _. Siempre podrás entrar con Google."
   },
   "day": {
     "meals": "Comidas",
