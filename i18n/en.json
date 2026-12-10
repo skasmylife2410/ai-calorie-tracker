@@ -1865,5 +1865,10 @@
     "review": "Tap to check it",
     "failed": "Couldn't analyze this meal",
     "failedHint": "Tap to try again or fix it"
+  },
+  "apk": {
+    "title": "New Boca0 for Android",
+    "sub": "Version {version}: tap to install it over this one",
+    "update": "Update"
   }
 }

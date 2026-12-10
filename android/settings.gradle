@@ -1,0 +1,12 @@
+// Boca0 for Android: a Trusted Web Activity. The app is the website itself, opened full screen by
+// Chrome, so every Vercel release reaches the Android app at once; this shell only changes when
+// its name, icon or settings do (then bump versionCode in app/build.gradle and in /apk.json).
+pluginManagement {
+    repositories { google(); mavenCentral(); gradlePluginPortal() }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories { google(); mavenCentral() }
+}
+rootProject.name = "Boca0"
+include ':app'

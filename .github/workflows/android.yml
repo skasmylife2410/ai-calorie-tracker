@@ -1,0 +1,78 @@
+# Builds the Boca0 Android app (android/) and publishes it as a GitHub release, so the newest APK
+# is always at https://github.com/skasmylife2410/ai-calorie-tracker/releases/latest/download/boca0.apk
+# (the site's /apk link). The app shows the live website, so ordinary releases on Vercel reach
+# it with no new APK; this only runs when the Android shell itself changes.
+#
+# Needs one repository secret: ANDROID_KEYSTORE_PASSWORD (decrypts android/boca0-release.keystore.enc).
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Unlock the signing key
+        env:
+          PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$PASS" ]; then
+            echo "::error::Add the ANDROID_KEYSTORE_PASSWORD secret (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+            -in android/boca0-release.keystore.enc -out "$RUNNER_TEMP/boca0.keystore" -pass env:PASS
+
+      - name: Build
+        env:
+          KEYSTORE_FILE: ${{ runner.temp }}/boca0.keystore
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: gradle -p android assembleRelease --no-daemon --stacktrace
+
+      - name: Check the signature matches the site's assetlinks.json
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          GOT=$("$BT/apksigner" verify --print-certs "$APK" | grep -m1 "SHA-256 digest" | awk '{print $NF}' | tr 'a-f' 'A-F')
+          WANT=$(grep -o '"[0-9A-F:]\{95\}"' .well-known/assetlinks.json | tr -d '":')
+          echo "signed with $GOT"
+          [ "$GOT" = "$WANT" ] || { echo "::error::APK fingerprint $GOT is not the one in .well-known/assetlinks.json ($WANT)"; exit 1; }
+          cp "$APK" boca0.apk
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NAME=$(grep -m1 "versionName" android/app/build.gradle | sed "s/.*'\(.*\)'.*/\1/")
+          CODE=$(grep -m1 "def shellVersion" android/app/build.gradle | grep -o '[0-9]\+')
+          TAG="apk-v${NAME}-${CODE}"
+          NOTES="Boca0 for Android ${NAME} (${CODE}). Install it once: after that, every release of Boca0 arrives on its own."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" boca0.apk --clobber
+          else
+            gh release create "$TAG" boca0.apk --title "Boca0 Android ${NAME}" --notes "$NOTES" --latest
+          fi

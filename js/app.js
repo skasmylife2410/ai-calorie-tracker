@@ -50,6 +50,8 @@ function preloadLater() {
   preloaded = true;
   const run = () => {
     laterLoads.forEach((load) => load().catch(() => {}));
+    // the Android app: note its version (?twa=N) and offer a newer one (js/ui/apk-update.js)
+    import("./ui/apk-update.js").then((m) => { m.rememberShell(); return m.checkApkUpdate(); }).catch(() => {});
     // and the server's side of Us and Shared, so the first visit to either opens at once
     if (hasProfile && navigator.onLine !== false) {
       import("./us.js").then((m) => m.prefetchUs()).catch(() => {});

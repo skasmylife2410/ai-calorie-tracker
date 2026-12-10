@@ -1,0 +1,56 @@
+plugins {
+    id 'com.android.application'
+}
+
+// The site the app opens. ?twa=<versionCode> tells the web app which shell is installed, so it
+// can offer the newer APK when /apk.json says there is one (js/ui/apk-update.js).
+def host = 'ai-calorie-tracker-gules.vercel.app'
+def shellVersion = 1
+
+android {
+    namespace 'app.boca0.diario'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'app.boca0.diario'
+        minSdk 21
+        targetSdk 34
+        versionCode shellVersion
+        versionName '1.0.0'
+        manifestPlaceholders = [
+            hostName  : host,
+            launchUrl : "https://${host}/?twa=${shellVersion}".toString(),
+        ]
+        resValue 'string', 'appName', 'Boca0'
+        resValue 'string', 'launcherName', 'Boca0'
+        resValue 'string', 'assetStatements',
+            "[{ \\\"relation\\\": [\\\"delegate_permission/common.handle_all_urls\\\"], \\\"target\\\": {\\\"namespace\\\": \\\"web\\\", \\\"site\\\": \\\"https://${host}\\\"}}]".toString()
+    }
+
+    // The key is in the repo only encrypted (boca0-release.keystore.enc); the GitHub build
+    // decrypts it with the ANDROID_KEYSTORE_PASSWORD secret (.github/workflows/android.yml).
+    signingConfigs {
+        release {
+            storeFile file(System.getenv('KEYSTORE_FILE') ?: 'missing.keystore')
+            storePassword System.getenv('KEYSTORE_PASSWORD')
+            keyAlias 'boca0'
+            keyPassword System.getenv('KEYSTORE_PASSWORD')
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
+}

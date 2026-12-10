@@ -1865,5 +1865,10 @@
     "review": "Toca para revisarlo",
     "failed": "No se pudo analizar esta comida",
     "failedHint": "Toca para reintentar o corregirla"
+  },
+  "apk": {
+    "title": "Nueva Boca0 para Android",
+    "sub": "Versión {version}: tócala para instalarla encima",
+    "update": "Actualizar"
   }
 }

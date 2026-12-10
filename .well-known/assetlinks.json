@@ -1,10 +1,14 @@
 [
   {
-    "relation": ["delegate_permission/common.handle_all_urls"],
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
     "target": {
       "namespace": "android_app",
       "package_name": "app.boca0.diario",
-      "sha256_cert_fingerprints": []
+      "sha256_cert_fingerprints": [
+        "CB:E9:19:CC:A2:CD:D6:BB:A1:1F:6D:59:CB:D7:62:BE:2E:68:3C:4F:BC:30:3F:96:7F:BE:B2:88:F7:81:57:D4"
+      ]
     }
   }
 ]

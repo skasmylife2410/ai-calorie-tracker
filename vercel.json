@@ -70,6 +70,11 @@
       "source": "/compare.html",
       "destination": "/us.html",
       "permanent": true
+    },
+    {
+      "source": "/apk",
+      "destination": "https://github.com/skasmylife2410/ai-calorie-tracker/releases/latest/download/boca0.apk",
+      "permanent": false
     }
   ]
 }
