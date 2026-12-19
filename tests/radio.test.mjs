@@ -75,3 +75,19 @@ test("Spotify: a video title becomes a search, and only a track of about the sam
   assert.equal(pickMatch(items, null).uri, "spotify:track:live", "length unknown: Spotify's first answer");
   assert.equal(pickMatch([], 210), null);
 });
+
+test("ads: the radio uses YouTube's regular player, so a Premium sign-in in the browser counts", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const src = await readFile(new URL("../js/ui/radio.js", import.meta.url), "utf8");
+  // youtube-nocookie.com never sees the person's YouTube sign-in: Premium members got ads anyway
+  assert.ok(!/host:\s*["'`]https:\/\/www\.youtube-nocookie/.test(src), "the player isn't the no-cookie one");
+  assert.match(src, /accounts\.google\.com\/ServiceLogin\?service=youtube/, "the note links to YouTube's sign-in");
+  const vercel = JSON.parse(await readFile(new URL("../vercel.json", import.meta.url), "utf8"));
+  const csp = vercel.headers[0].headers.find((h) => h.key === "Content-Security-Policy").value;
+  assert.match(csp, /frame-src[^;]*https:\/\/www\.youtube\.com\/embed\//);
+  for (const lang of ["en", "es"]) {
+    const ads = JSON.parse(await readFile(new URL(`../i18n/${lang}.json`, import.meta.url), "utf8")).radio.ads;
+    assert.match(ads.how, /Premium/, "says plainly that it takes YouTube Premium");
+    assert.match(ads.how, /iPhone/, "and that iPhone may keep the ads");
+  }
+});

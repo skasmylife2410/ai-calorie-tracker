@@ -1913,6 +1913,13 @@
       "premium": "Spotify only lets Premium accounts be played from another app. Switch to YouTube.",
       "notAllowed": "Spotify refused. Your Spotify email may not be on Boca0's list yet.",
       "other": "Spotify didn't answer. Trying again shortly."
+    },
+    "ads": {
+      "link": "Getting ads? How to stop them",
+      "how": "The ads come from YouTube. They stop if you pay for YouTube Premium and are signed in to YouTube in this browser, with that account. On iPhone, YouTube often doesn't recognise the sign-in inside Boca0, so the ads can stay.",
+      "spotify": "Spotify Premium has none: switch above.",
+      "signIn": "Sign in to YouTube",
+      "later": "Not now"
     }
   }
 }

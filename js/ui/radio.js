@@ -19,6 +19,13 @@ const DRIFT_S = 2.5;          // further off than this and the player jumps to w
 const SOURCE_KEY = "snapcal.radioSource";
 const YT_API = "https://www.youtube.com/iframe_api";
 const SPOTIFY_ERRORS = ["signIn", "noMatch", "noDevice", "premium", "notAllowed", "other"];
+// Ads are YouTube's, and only YouTube can leave them out: it does for a YouTube Premium member
+// who is signed in to YouTube in this browser. The app can't sign anyone in or check that they
+// are (the player tells it nothing about the account), so it explains once and offers the way in.
+const ADS_SEEN_KEY = "snapcal.radioAdsSeen";
+const YT_SIGN_IN = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F";
+const adsSeen = () => { try { return localStorage.getItem(ADS_SEEN_KEY) === "1"; } catch { return true; } };
+const rememberAdsSeen = () => { try { localStorage.setItem(ADS_SEEN_KEY, "1"); } catch { /* private mode */ } };
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -168,6 +175,7 @@ export function openRadio({ group }) {
     state: { ok: true, current: null, queue: [], listeners: [], canSearch: false, spotifyClientId: null },
     player: null, playerReady: false, loadedId: null, playerState: -1, startedTryingAt: 0,
     spotifyFor: null, spotifyError: null, timers: [], wake: null,
+    adsOpen: !adsSeen(), reloadOnReturn: false,
   };
   document.documentElement.setAttribute("data-radio", "full");
   requestAnimationFrame(() => root.classList.add("is-in"));
@@ -196,6 +204,17 @@ export function openRadio({ group }) {
     if (b) add(b.dataset.rdPick);
   });
   $("[data-rd-note]").addEventListener("click", async (e) => {
+    if (!R) return;
+    if (e.target.closest("[data-rd-ads-open]")) { R.adsOpen = true; drawNote(); return; }
+    if (e.target.closest("[data-rd-ads-close]")) { R.adsOpen = false; rememberAdsSeen(); drawNote(); return; }
+    if (e.target.closest("[data-rd-yt-signin]")) {
+      // the link opens YouTube's sign-in by itself; when they come back the player starts afresh
+      R.reloadOnReturn = true;
+      R.adsOpen = false;
+      rememberAdsSeen();
+      setTimeout(() => { if (R) drawNote(); }, 400); // after the link has been followed
+      return;
+    }
     if (!e.target.closest("[data-rd-connect]") || !R?.state.spotifyClientId) return;
     const m = await import("./radio-spotify.js");
     m.connectSpotify(R.state.spotifyClientId);
@@ -210,7 +229,28 @@ export function openRadio({ group }) {
 function onVisible() {
   if (!R || document.visibilityState !== "visible") return;
   keepAwake();
+  if (R.reloadOnReturn) { R.reloadOnReturn = false; reloadPlayer(); }
   poll();
+}
+
+/** Starts YouTube's player afresh, so it notices a sign-in made a moment ago in another tab. */
+function reloadPlayer() {
+  const r = R;
+  if (!r || r.source !== "youtube") return;
+  try { r.player?.destroy?.(); } catch { /* already gone */ }
+  r.player = null;
+  r.playerReady = false;
+  r.loadedId = null;
+  r.playerState = -1;
+  const screen = r.root.querySelector(".rd-screen");
+  screen.querySelectorAll("iframe").forEach((n) => n.remove());
+  if (!screen.querySelector("#rd-player")) {
+    const slot = document.createElement("div");
+    slot.className = "rd-player";
+    slot.id = "rd-player";
+    screen.prepend(slot);
+  }
+  playYouTube();
 }
 
 /** The screen stays on while the radio is full screen: a locked phone stops YouTube's player. */
@@ -298,8 +338,10 @@ async function playYouTube() {
     const at = r.state.current;
     if (!at) return;
     r.loadedId = at.id;
+    // YouTube's regular player, not youtube-nocookie.com: that one never sees who is signed in,
+    // so a YouTube Premium member got ads anyway. With this one, someone signed in to YouTube
+    // in the same browser is recognised (no ads with Premium; the songs go in their history).
     r.player = new YT.Player("rd-player", {
-      host: "https://www.youtube-nocookie.com",
       videoId: at.yt,
       playerVars: { autoplay: 1, playsinline: 1, rel: 0, modestbranding: 1, start: Math.floor(offsetAt(at, serverNow())) },
       events: {
@@ -469,8 +511,24 @@ function drawNote() {
   const el = R.root.querySelector("[data-rd-note]");
   const spotify = R.source === "spotify";
   const err = spotify ? R.spotifyError : null;
-  el.hidden = !spotify;
-  if (!spotify) return;
+  // drawn again only when what it says changes (it's redrawn on every poll otherwise)
+  const stamp = `${R.source}:${R.adsOpen}:${err}:${Boolean(R.state.spotifyClientId)}`;
+  if (el.dataset.stamp === stamp) return;
+  el.dataset.stamp = stamp;
+  el.hidden = false;
+  el.classList.toggle("is-link", !spotify && !R.adsOpen);
+  if (!spotify) {
+    // YouTube: how to stop the ads, opened the first time and a quiet link afterwards
+    el.classList.remove("is-error");
+    el.innerHTML = R.adsOpen
+      ? `${esc(t("radio.ads.how"))}${R.state.spotifyClientId ? ` ${esc(t("radio.ads.spotify"))}` : ""}
+        <span class="rd-note-actions">
+          <a class="rd-connect" href="${YT_SIGN_IN}" target="_blank" rel="noopener" data-rd-yt-signin>${t("radio.ads.signIn")}</a>
+          <button type="button" class="rd-later" data-rd-ads-close>${t("radio.ads.later")}</button>
+        </span>`
+      : `<button type="button" class="rd-ads-link" data-rd-ads-open>${t("radio.ads.link")}</button>`;
+    return;
+  }
   const key = SPOTIFY_ERRORS.includes(err) ? err : "ok";
   el.classList.toggle("is-error", Boolean(err));
   el.innerHTML = `${esc(t(`radio.spotify.${key}`))}${err === "signIn" ? ` <button type="button" class="rd-connect" data-rd-connect>${t("radio.spotify.connect")}</button>` : ""}`;
@@ -501,7 +559,7 @@ function draw() {
         <span class="rd-item-text"><b>${esc(q.title)}</b><small>${esc(q.byName)}${q.duration ? ` · ${clock(q.duration)}` : ""}</small></span>
         ${q.by === me ? `<button type="button" class="rd-icon rd-remove" data-rd-remove="${esc(q.id)}" aria-label="${t("radio.remove")}">${icon("xmark", { size: 13 })}</button>` : ""}
       </div>`).join("");
-  if (!cur) message(R.source === "youtube" ? "" : "");
+  if (!cur) message("");
   drawNote();
   drawClock();
   globalThis.dispatchEvent(new Event("boca0:radio-changed"));

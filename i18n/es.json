@@ -1913,6 +1913,13 @@
       "premium": "Spotify solo deja controlar cuentas Premium desde otra app. Cambia a YouTube.",
       "notAllowed": "Spotify lo rechazó. Puede que tu correo de Spotify aún no esté en la lista de Boca0.",
       "other": "Spotify no respondió. Lo intentamos de nuevo en un momento."
+    },
+    "ads": {
+      "link": "¿Salen anuncios? Cómo quitarlos",
+      "how": "Los anuncios los pone YouTube. No salen si pagas YouTube Premium y tienes la sesión de YouTube iniciada en este navegador, con esa cuenta. En iPhone, YouTube muchas veces no reconoce la sesión dentro de Boca0 y los anuncios pueden seguir.",
+      "spotify": "Con Spotify Premium no hay: cámbialo arriba.",
+      "signIn": "Iniciar sesión en YouTube",
+      "later": "Ahora no"
     }
   }
 }
