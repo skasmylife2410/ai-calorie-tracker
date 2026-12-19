@@ -118,6 +118,40 @@ async function keepTrimmedPhotos(rows, owner) {
   }
 }
 
+/**
+ * One row per key, the most recently updated. A phone can send the same meal twice in one push
+ * (edited while the push was waiting); the database refuses the whole batch when a row repeats
+ * ("ON CONFLICT DO UPDATE command cannot affect row a second time"), and one phone's meals then
+ * never synced at all while it retried the same batch every minute.
+ */
+export function latestBy(rows, keyOf) {
+  const out = new Map();
+  for (const r of rows) {
+    const k = keyOf(r);
+    const prev = out.get(k);
+    if (!prev || String(r.updated_at ?? "") >= String(prev.updated_at ?? "")) out.set(k, r);
+  }
+  return [...out.values()];
+}
+
+/**
+ * Weight is one reading per person per day (unique owner+day). A reading for a day the server
+ * already has under another id (made on another phone, or before a reinstall) can't be saved
+ * beside it; it used to fail the whole push. The server's reading for that day is kept.
+ */
+async function weightDaysTaken(rows, owner) {
+  const days = [...new Set(rows.map((r) => r.day).filter((d) => typeof d === "string" && DAY_RE.test(d)))];
+  if (days.length === 0) return { ok: true, taken: new Map() };
+  try {
+    const params = new URLSearchParams({ select: "id,day", owner: `eq.${owner}`, day: `in.(${days.join(",")})` });
+    const res = await fetch(`${restBase()}/rest/v1/snapcal_weight?${params.toString()}`, { headers: restHeaders() });
+    if (!res.ok) return { ok: false, message: `Couldn't check weight (${res.status}).` };
+    return { ok: true, taken: new Map((await res.json()).map((r) => [r.day, r.id])) };
+  } catch {
+    return { ok: false, message: "Couldn't check weight: network error." };
+  }
+}
+
 /** Returns the subset of `ids` that exist in `table` under a different owner. */
 async function foreignIds(ids, owner, table = "snapcal_food_entries") {
   const valid = ids.filter((id) => typeof id === "string" && /^[0-9a-zA-Z-]{1,64}$/.test(id));
@@ -231,15 +265,22 @@ export default async function handler(req, res) {
     // A copy of a meal still "analysing" or "failed" on another phone (or in Safari next to the
     // Home Screen app) must never replace the finished meal: it would turn real numbers into 0.
     const unfinished = await finishedOnServer(entryRows.filter((r) => !r.deleted && (r.data?.isPending === true || r.data?.analysisFailed === true)).map((r) => r.id), owner);
-    const safeEntryRows = mineOnly(entryRows, guards[0]).filter((r) => !unfinished.has(r.id));
+    const safeEntryRows = latestBy(mineOnly(entryRows, guards[0]).filter((r) => !unfinished.has(r.id)), (r) => r.id);
+    const weightCheck = await weightDaysTaken(weightRows, owner);
+    if (!weightCheck.ok) {
+      res.status(200).json({ errorType: "other", message: weightCheck.message });
+      return;
+    }
+    const safeWeightRows = latestBy(mineOnly(weightRows, guards[2]), (r) => r.day)
+      .filter((r) => !weightCheck.taken.has(r.day) || weightCheck.taken.get(r.day) === r.id);
     await keepTrimmedPhotos(safeEntryRows, owner);
 
     const [entriesResult, waterResult, exerciseResult, weightResult, favoritesResult, profileResult] = await Promise.all([
       upsert("snapcal_food_entries", safeEntryRows, "id"),
-      upsert("snapcal_water", waterRows, "owner,day"),
-      upsert("snapcal_exercise", mineOnly(exerciseRows, guards[1]), "id"),
-      upsert("snapcal_weight", mineOnly(weightRows, guards[2]), "id"),
-      upsert("snapcal_favorites", mineOnly(favoriteRows, guards[3]), "id"),
+      upsert("snapcal_water", latestBy(waterRows, (r) => r.day), "owner,day"),
+      upsert("snapcal_exercise", latestBy(mineOnly(exerciseRows, guards[1]), (r) => r.id), "id"),
+      upsert("snapcal_weight", safeWeightRows, "id"),
+      upsert("snapcal_favorites", latestBy(mineOnly(favoriteRows, guards[3]), (r) => r.id), "id"),
       upsert("snapcal_profile", profileRows, "owner"),
     ]);
 

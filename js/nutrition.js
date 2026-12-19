@@ -543,6 +543,12 @@ export function monthlyReview({ profile = {}, weights = [], now = Date.now(), le
 // ---------------------------------------------------------------------------
 
 export const STREAK_MILESTONES = Object.freeze([3, 7, 14, 30, 50, 100, 150, 200, 365]);
+
+/**
+ * Days the app itself was down (Boca0's hosting was off on 2026-12-17): they count as kept for
+ * everyone, cost no freeze, and a freeze already spent on one is given back (nextStreakState).
+ */
+export const FORGIVEN_DAYS = Object.freeze(["2026-12-17"]);
 export const FREEZE_EVERY = 7;
 export const MAX_FREEZES = 2;
 
@@ -577,7 +583,7 @@ export function quietDays(lastDay, start = QUIET_RULE_START) {
  */
 export function streakFromDays(logged, frozen, todayKey) {
   const has = new Set(logged ?? []);
-  const ice = new Set(frozen ?? []);
+  const ice = new Set([...(frozen ?? []), ...FORGIVEN_DAYS]);
   const kept = (k) => has.has(k) || ice.has(k);
   let cursor = has.has(todayKey) ? todayKey : addDayKey(todayKey, -1);
   let n = 0;
@@ -598,6 +604,16 @@ export function nextStreakState(prev = {}, logged, todayKey) {
   const has = new Set(logged ?? []);
   let freezes = Math.max(0, Math.min(MAX_FREEZES, Number(prev.freezes) || 0));
   const frozen = new Set((prev.frozenDays ?? []).filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k)));
+  // a freeze spent on a day that didn't need one comes back: the app was down that day, or the
+  // meals were added afterwards (logged late, or synced late from another phone)
+  let refunded = 0;
+  for (const day of [...frozen]) {
+    if (FORGIVEN_DAYS.includes(day) || has.has(day)) {
+      frozen.delete(day);
+      if (freezes < MAX_FREEZES) { freezes += 1; refunded += 1; }
+    }
+  }
+  for (const day of FORGIVEN_DAYS) frozen.add(day); // kept, at no cost
   const used = [];
   // Missed days since the last logged (or frozen) day, oldest first. Today isn't over, so it's
   // never frozen; a gap longer than the freezes on hand can't be covered and the run ends.
@@ -627,8 +643,9 @@ export function nextStreakState(prev = {}, logged, todayKey) {
   // frozen days older than the current run don't matter any more: keep the list short
   const keepFrom = addDayKey(todayKey, -(streak + 2));
   return {
-    state: { freezes, frozenDays: [...frozen].filter((d) => d >= keepFrom).sort(), best, awardedAt, celebrated }, // marked seen when shown (store.markMilestoneSeen)
-    streak, used, earned, milestone,
+    // forgiven days aren't stored: they're the same for everyone (FORGIVEN_DAYS)
+    state: { freezes, frozenDays: [...frozen].filter((d) => d >= keepFrom && !FORGIVEN_DAYS.includes(d)).sort(), best, awardedAt, celebrated }, // marked seen when shown (store.markMilestoneSeen)
+    streak, used, earned, milestone, refunded,
   };
 }
 

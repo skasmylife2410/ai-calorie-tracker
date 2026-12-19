@@ -2,7 +2,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { streakFromDays, nextStreakState, addDayKey, nextMilestone, MAX_FREEZES } = await import("../js/nutrition.js");
+const nutrition = await import("../js/nutrition.js");
+const { streakFromDays, nextStreakState, addDayKey, nextMilestone, MAX_FREEZES } = nutrition;
 const { streaksAtRisk } = await import("../api/weekly.js");
 
 const run = (from, n) => Array.from({ length: n }, (_, i) => addDayKey(from, i));
@@ -57,4 +58,31 @@ test("evening reminder: only streaks of 2+ with nothing logged today", () => {
   ];
   const profiles = [{ owner: "ana", name: "Ana", streak: { freezes: 1 } }, { owner: "leo" }, { owner: "mia" }, { owner: "sol" }];
   assert.deepEqual(streaksAtRisk({ rows, profiles, today: "2026-10-07" }), [{ owner: "ana", name: "Ana", streak: 6, freezes: 1 }]);
+});
+
+test("the day the app was down (2026-12-17) is forgiven: kept for free, and a freeze spent on it comes back", () => {
+  const { nextStreakState: next, streakFromDays: run, FORGIVEN_DAYS: forgiven } = nutrition;
+  assert.ok(forgiven.includes("2026-12-17"));
+  // Hernando: logged Dec 9-16 and 18, the 17th was covered by a freeze
+  const logged = ["2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14", "2026-12-15", "2026-12-16", "2026-12-18"];
+  assert.equal(run(logged, [], "2026-12-19"), 10, "the 17th counts even with no freeze");
+  const out = next({ freezes: 0, frozenDays: ["2026-12-17"], awardedAt: 7, best: 32 }, logged, "2026-12-19");
+  assert.equal(out.refunded, 1);
+  assert.equal(out.state.freezes, 1, "the freeze is back");
+  assert.equal(out.streak, 10);
+  assert.deepEqual(out.state.frozenDays, [], "forgiven days aren't stored");
+  // and no freeze is spent on it when the phone first notices the gap
+  const fresh = next({ freezes: 2, frozenDays: [] }, logged, "2026-12-19");
+  assert.equal(fresh.state.freezes, 2);
+  assert.deepEqual(fresh.used, []);
+});
+
+test("a freeze spent on a day whose meals were added later is given back", () => {
+  const { nextStreakState: next } = nutrition;
+  // Camila: freezes went on the 15th and 16th, then she added both days' meals
+  const logged = ["2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14", "2026-12-15", "2026-12-16", "2026-12-18"];
+  const out = next({ freezes: 0, frozenDays: ["2026-12-15", "2026-12-16"], awardedAt: 0, best: 75 }, logged, "2026-12-19");
+  assert.equal(out.refunded, 2);
+  assert.equal(out.state.freezes, 2);
+  assert.equal(out.streak, 9);
 });

@@ -9,7 +9,7 @@ import * as store from "../store.js";
 import { t, formatNumber, formatDate, weekdayLabels } from "../i18n.js";
 import { openSheet, navBar, wireNavBar } from "./sheet.js";
 import { icon } from "./icons.js";
-import { addDayKey, nextMilestone, MAX_FREEZES, FREEZE_EVERY, localDateString } from "../nutrition.js";
+import { addDayKey, nextMilestone, MAX_FREEZES, FREEZE_EVERY, localDateString, FORGIVEN_DAYS } from "../nutrition.js";
 import { sfx } from "../sounds.js";
 
 const freezesHtml = (n) => Array.from({ length: MAX_FREEZES }, (_, i) =>
@@ -22,7 +22,7 @@ export function openStreakSheet() {
   const next = nextMilestone(n);
   const today = localDateString(Date.now());
   const logged = store.loggedDayKeys();
-  const frozen = new Set(st.frozenDays ?? []);
+  const frozen = new Set([...(st.frozenDays ?? []), ...FORGIVEN_DAYS]); // forgiven days show like frozen ones
   // five weeks, Monday first, ending with this week
   const end = new Date(`${today}T12:00:00`);
   const toSunday = (7 - ((end.getDay() + 6) % 7) - 1);

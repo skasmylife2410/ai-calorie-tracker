@@ -86,3 +86,40 @@ test("push tags rows with the caller and skips ids owned by someone else", async
   assert.equal("id" in prof, false);
   assert.equal(new URL(byTable.snapcal_profile.url).searchParams.get("on_conflict"), "owner");
 });
+
+test("push: a meal sent twice in one batch is saved once (the newest), so the batch isn't refused", async () => {
+  calls.length = 0;
+  const id = "5f2b1c9e-0000-4000-8000-000000000001";
+  const res = mockRes();
+  await sync({ method: "POST", headers: { "x-snapcal-token": "2222" }, body: { op: "push", entries: [
+    { id, day: "2026-12-18", name: "arepa", calories: 200, updatedAt: "2026-12-18T12:00:00Z" },
+    { id, day: "2026-12-18", name: "arepa con queso", calories: 320, updatedAt: "2026-12-18T12:05:00Z" },
+  ] } }, res);
+  assert.equal(res.body.ok, true);
+  const write = calls.find((c) => c.opts.method === "POST" && c.url.includes("snapcal_food_entries"));
+  const rows = JSON.parse(write.opts.body);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].name, "arepa con queso");
+});
+
+test("push: a weight for a day the server already has under another id is skipped, not a failed push", async () => {
+  calls.length = 0;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts = {}) => {
+    const u = new URL(url);
+    if ((opts.method || "GET") === "GET" && u.pathname.endsWith("/snapcal_weight") && u.searchParams.get("select") === "id,day") {
+      calls.push({ url: String(url), opts });
+      return { ok: true, json: async () => [{ id: "w-old", day: "2026-11-10" }] };
+    }
+    return realFetch(url, opts);
+  };
+  const res = mockRes();
+  await sync({ method: "POST", headers: { "x-snapcal-token": "2222" }, body: { op: "push", weight: [
+    { id: "w-new", day: "2026-11-10", data: { kg: 60 }, updatedAt: "2026-12-18T12:00:00Z" },
+    { id: "w-other", day: "2026-12-18", data: { kg: 59.5 }, updatedAt: "2026-12-18T12:00:00Z" },
+  ] } }, res);
+  globalThis.fetch = realFetch;
+  assert.equal(res.body.ok, true);
+  const write = calls.find((c) => c.opts.method === "POST" && c.url.includes("snapcal_weight"));
+  assert.deepEqual(JSON.parse(write.opts.body).map((r) => r.id), ["w-other"]);
+});
