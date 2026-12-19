@@ -329,8 +329,25 @@ function openFromUrl(href) {
   const coach = url.searchParams.get("coach") === "1";
   const weighin = url.searchParams.get("weighin") === "1";
   const live = url.searchParams.get("live");
+  const radio = url.searchParams.get("radio") === "1";
+  const code = url.searchParams.get("code");
+  const state = url.searchParams.get("state");
   if (url.search) history.replaceState(null, "", "/");
   if (!hasProfile) return false;
+  // back from Spotify's sign-in (js/ui/radio-spotify.js), or a "put the radio on" notification
+  if (radio || (code && state)) {
+    const open = () => import("./ui/radio.js").then((m) => {
+      m.requestRadioOpen();
+      if (popupOpen) setPopupOpen(false);
+      selectedTab = "us";
+      renderShell();
+    });
+    if (radio) { open().catch(() => {}); return true; }
+    import("./ui/radio-spotify.js")
+      .then((m) => (m.isSpotifyReturn(state) ? m.finishSpotifyLogin(code, state).then(open) : null))
+      .catch(() => {});
+    return true;
+  }
   // the old Today tab now lives on Home as the "Today's meals" mini tab
   if (tab === "today") {
     try { localStorage.setItem("snapcal.homeMealsOpen", "1"); } catch { /* private mode */ }

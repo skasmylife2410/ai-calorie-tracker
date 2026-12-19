@@ -22,6 +22,8 @@ const OWNED = [
   ["snapcal_plan_rsvps", "username"],   // their answers to other people's plans
   ["snapcal_live", "owner"],            // times they went live (no video is ever stored)
   ["snapcal_live_signals", "viewer"],   // times they watched or joined someone
+  ["snapcal_radio_tracks", "added_by"], // songs they put on the group radio
+  ["snapcal_radio_listeners", "username"],
   ["snapcal_notes", "from_user"],
   ["snapcal_notes", "to_user"],
   ["snapcal_group_members", "username"],

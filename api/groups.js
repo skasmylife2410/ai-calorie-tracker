@@ -23,6 +23,7 @@ import { mailConfigured } from "./_mail.js";
 import { audit } from "./_audit.js";
 import { handleLive } from "./_live.js";
 import { handlePlans } from "./_plans.js";
+import { handleRadio } from "./_radio.js";
 
 const NAME_MAX = 30;
 const fail = (res, errorType, message) => res.status(200).json({ ok: false, errorType, message });
@@ -75,6 +76,10 @@ export default async function handler(req, res) {
   try {
     if (op.startsWith("live")) {
       const out = await handleLive(op, me, body);
+      if (out) return res.status(200).json(out);
+    }
+    if (op.startsWith("radio")) {
+      const out = await handleRadio(op, me, body);
       if (out) return res.status(200).json(out);
     }
     if (op === "plans" || op.startsWith("plan")) {
