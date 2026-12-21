@@ -11,7 +11,7 @@ import { apiFetch } from "../net.js";
 import { myGroupsInfo } from "../social.js";
 import { pushState, enablePush, disablePush, pushCardDismissed, dismissPushCard, serverKey } from "../push.js";
 
-export const WHATS_NEW = { id: "2026-11-21-boca0", items: ["n1", "n2", "n3"] };
+export const WHATS_NEW = { id: "2026-12-21-radio", items: ["n1", "n2", "n3", "n4"] };
 const SEEN_KEY = "snapcal.whatsNewSeen";
 
 function toast(text) {
@@ -92,10 +92,10 @@ export async function renderPushSettings(host) {
 }
 
 /**
- * Whether this phone used the app before this update: the "SnapCal is now Boca0" news means
- * nothing to someone who has just signed up.
+ * Whether this phone used the app before this update: "what's new" means nothing to someone
+ * who has just signed up.
  */
-export function usedBefore(storage = globalThis.localStorage, since = Date.parse("2026-11-20T00:00:00Z")) {
+export function usedBefore(storage = globalThis.localStorage, since = Date.parse("2026-12-22T00:00:00Z")) {
   try {
     if (storage.getItem(SEEN_KEY)) return true;
     const meals = JSON.parse(storage.getItem("snapcal.foodEntries") || "[]");
@@ -139,7 +139,12 @@ export async function maybeShowWhatsNew({ force = false } = {}) {
           </div>
         </div>`;
       panel.querySelector('[data-wn="close"]').addEventListener("click", close);
-      panel.querySelector('[data-wn="try"]').addEventListener("click", () => { close(); globalThis.snapcalGoTo?.("us"); });
+      panel.querySelector('[data-wn="try"]').addEventListener("click", () => {
+        close();
+        // the radio belongs to a group: without one, Us is where to make or join it
+        if (groups?.groups && !groups.groups.length) { globalThis.snapcalGoTo?.("us"); return; }
+        import("./radio.js").then((m) => m.requestRadioOpen()).catch(() => {});
+      });
       panel.querySelector('[data-wn="notify"]')?.addEventListener("click", async (e) => {
         if (!confirm(t("whatsNew.notifyAsk"))) return;
         const b = e.currentTarget;

@@ -3364,7 +3364,8 @@ body:has(.meal-type-bar) .undo-toast { bottom: calc(212px + env(safe-area-inset-
 .consent-out { display: block; width: 100%; margin-top: 10px; color: var(--sc-secondary) !important; font-weight: 500 !important; }
 
 /* What's new */
-.wn { padding: 26px 22px calc(env(safe-area-inset-bottom, 0px) + 20px); }
+/* on a small phone the list is taller than the sheet, which clips: it scrolls itself */
+.wn { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 26px 22px calc(env(safe-area-inset-bottom, 0px) + 20px); }
 .wn-mark { display: block; margin-bottom: 16px; }
 .wn-title { margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -.01em; }
 .wn-sub { margin: 4px 0 20px; font-size: 15px; color: var(--sc-secondary); }
