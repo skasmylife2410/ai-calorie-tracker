@@ -1948,6 +1948,7 @@
       "other": "YouTube didn't answer. Try again."
     },
     "hide": "Hide the radio",
-    "waitingShort": "Queued"
+    "waitingShort": "Queued",
+    "tapSound": "No sound: tap the video to turn it on"
   }
 }

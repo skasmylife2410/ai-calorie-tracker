@@ -1948,6 +1948,7 @@
       "other": "YouTube no respondió. Inténtalo de nuevo."
     },
     "hide": "Ocultar la radio",
-    "waitingShort": "En cola"
+    "waitingShort": "En cola",
+    "tapSound": "Sin sonido: toca el video para activarlo"
   }
 }

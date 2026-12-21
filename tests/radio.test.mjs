@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 const { stationAt, youtubeId, isoSeconds, decodeEntities, MAX_TRACK_S } = await import("../api/_radio.js");
 const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
-const { clock, offsetAt, advance, looksLikeLink, thumbOf, dotsOn, initialOf, songOf, placeWidget, snapWidget, widgetShows } = await import("../js/ui/radio.js");
+const { clock, offsetAt, advance, looksLikeLink, thumbOf, dotsOn, initialOf, songOf, placeWidget, snapWidget, widgetShows, soundStep } = await import("../js/ui/radio.js");
 const { searchText, pickMatch } = await import("../js/ui/radio-spotify.js");
 
 const T0 = Date.parse("2026-12-19T15:00:00Z");
@@ -159,4 +159,17 @@ test("closing the floating radio: gone for that music, back when music next come
   assert.deepEqual(widgetShows("on", "silent"), { show: false, closedIn: "silent" });
   // …and back for the next music
   assert.deepEqual(widgetShows(widgetShows("on", "silent").closedIn, "on"), { show: true, closedIn: null });
+});
+
+test("a video playing with no sound: ask for sound once per song, then say to tap the video", () => {
+  const T = 1000000;
+  assert.equal(soundStep({ muted: false, triedFor: null, song: "a", triedAt: 0, now: T }), "ok");
+  // muted and not tried for this song yet: ask the player for sound
+  assert.equal(soundStep({ muted: true, triedFor: null, song: "a", triedAt: 0, now: T }), "unmute");
+  // just asked: give it a moment, don't ask again (that can pause the video)
+  assert.equal(soundStep({ muted: true, triedFor: "a", song: "a", triedAt: T, now: T + 500 }), "wait");
+  // still muted: only a tap on the video will do it, so the screen says so
+  assert.equal(soundStep({ muted: true, triedFor: "a", song: "a", triedAt: T, now: T + 2000 }), "hint");
+  // the next song gets one try of its own
+  assert.equal(soundStep({ muted: true, triedFor: "a", song: "b", triedAt: T, now: T + 60000 }), "unmute");
 });

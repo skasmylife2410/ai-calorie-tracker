@@ -395,6 +395,7 @@ export function openRadio({ group }) {
     adsOpen: !adsSeen(), reloadOnReturn: false,
     view: "main", searchQ: "", results: [], searchError: "", adding: null,
     shownId: undefined, dotsLit: -1, artFor: null,
+    unmuteFor: null, unmuteAt: 0, hint: null,
   };
   requestAnimationFrame(() => root.classList.add("is-in"));
 
@@ -477,6 +478,7 @@ function reloadPlayer() {
   r.playerReady = false;
   r.loadedId = null;
   r.playerState = -1;
+  r.unmuteFor = null;
   const screen = r.root.querySelector(".rd-screen");
   screen.querySelectorAll("iframe").forEach((n) => n.remove());
   if (!screen.querySelector("#rd-player")) {
@@ -615,6 +617,7 @@ function onPlayerState(r, state) {
   r.playerState = state;
   const cur = r.state.current;
   if (state === 1 && cur) { // playing
+    r.hint = null;
     message("");
     // the first phone to play a song tells everyone how long it is
     if (!cur.duration) {
@@ -622,6 +625,40 @@ function onPlayerState(r, state) {
       if (d > 0) { cur.duration = Math.round(d); api({ op: "radioReport", id: cur.id, duration: d }); draw(); }
     }
     resync(r, true);
+  }
+}
+
+/**
+ * What to do about a video that is playing with no sound. YouTube starts a video muted when the
+ * phone won't let sound begin by itself, or when the person once muted a YouTube player in this
+ * browser. "unmute": ask the player for sound, once per song (asking again can pause the video
+ * on a phone that refuses); "hint": that didn't do it, so only a tap on the video will, and the
+ * screen says so; "wait": give the first try a moment; "ok": there is sound.
+ */
+export function soundStep({ muted, triedFor, song, triedAt, now }) {
+  if (!muted) return "ok";
+  if (triedFor !== song) return "unmute";
+  return now - triedAt > 1500 ? "hint" : "wait";
+}
+
+function checkSound(r, now) {
+  if (r.playerState !== 1) return;
+  let muted = false;
+  try { muted = Boolean(r.player.isMuted?.()) || Number(r.player.getVolume?.() ?? 100) === 0; } catch { return; }
+  const step = soundStep({ muted, triedFor: r.unmuteFor, song: r.loadedId, triedAt: r.unmuteAt, now });
+  if (step === "unmute") {
+    r.unmuteFor = r.loadedId;
+    r.unmuteAt = now;
+    try {
+      r.player.unMute?.();
+      if (Number(r.player.getVolume?.() ?? 100) < 10) r.player.setVolume?.(100);
+    } catch { /* the hint below covers it */ }
+  } else if (step === "hint" && r.hint !== "sound") {
+    r.hint = "sound";
+    message(t("radio.tapSound"));
+  } else if (step === "ok" && r.hint === "sound") {
+    r.hint = null;
+    message("");
   }
 }
 
@@ -643,6 +680,7 @@ function syncYouTube() {
   if (!r.player || (r.playerReady && r.loadedId !== r.state.current.id)) { playYouTube(); return; }
   const now = Date.now();
   if (r.playerState === 1 && now - lastSync > 2000) { lastSync = now; resync(r); }
+  checkSound(r, now);
   // sound needs a tap on some phones: say so instead of sitting silent
   if (r.playerState !== 1 && r.playerState !== 3 && now - r.startedTryingAt > 3500) message(t("radio.tapPlay"));
 }
