@@ -7,7 +7,8 @@
 // seeks to "now minus when it started", so everyone hears the same second. The server only
 // keeps the queue, when each song started, and who is tuned in.
 //
-// POST { op: "radio", group, listening?, source? }  -> { ok, now, current, queue, listeners, canSearch, spotifyClientId }
+// POST { op: "radio", group?, listening?, source? } -> { ok, group?, now, current, queue, listeners, canSearch, spotifyClientId }
+//                                                      (no group: the one of yours with music on, else your first)
 // POST { op: "radioAdd", group, url }                -> { ok, track }     a YouTube link or video id
 // POST { op: "radioSearch", q }                      -> { ok, results }   needs YOUTUBE_API_KEY
 // POST { op: "radioReport", id, duration }           -> { ok }            a phone learned the song's length
@@ -16,10 +17,11 @@
 // POST { op: "radioLeave", group }                   -> { ok }
 
 import { select, insert, patch, remove, newId, restBase, restHeaders } from "./_rest.js";
-import { isMember, membersOf } from "./_groups.js";
+import { isMember, membersOf, myGroups } from "./_groups.js";
 import { notify, displayName } from "./_push.js";
 import { isAdmin } from "./_members.js";
 import { useAllowance } from "./_limits.js";
+import crypto from "node:crypto";
 
 export const MAX_QUEUE = 30;            // songs waiting in one group
 export const MAX_MINE = 10;             // of them, from one person
@@ -29,6 +31,7 @@ const GAP_MS = 20 * 1000;               // the next song follows on if the last 
 const ALIVE_MS = 45 * 1000;             // tuned in = asked within this long
 const NOTIFY_EVERY_MS = 2 * 3600 * 1000;
 const SEARCHES_PER_HOUR = 30;
+const SEARCH_KEEP_MS = 14 * 24 * 3600 * 1000; // a search anyone made in the last two weeks is answered from here
 const ID_RE = /^[A-Za-z0-9_-]{11}$/;
 
 /** The 11-character video id in a YouTube link (watch, youtu.be, music, shorts, embed) or by itself. */
@@ -141,12 +144,21 @@ async function videoInfo(id) {
 }
 
 const searchCache = new Map(); // q -> { at, results }
-async function search(q) {
-  const hit = searchCache.get(q);
-  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.results;
+const remember = (q, results) => {
+  if (searchCache.size > 200) searchCache.clear();
+  searchCache.set(q, { at: Date.now(), results });
+};
+
+/** Asks YouTube. Costs 100 of the 10,000 units a day a key gets: about a hundred searches a day. */
+async function youtubeSearch(q) {
   const key = ytKey();
-  const found = await fetch(`https://www.googleapis.com/youtube/v3/search?${new URLSearchParams({ part: "snippet", type: "video", videoCategoryId: "10", videoEmbeddable: "true", maxResults: "8", q, key })}`);
-  if (!found.ok) throw new Error(`YouTube search ${found.status}`);
+  const found = await fetch(`https://www.googleapis.com/youtube/v3/search?${new URLSearchParams({ part: "snippet", type: "video", videoCategoryId: "10", videoEmbeddable: "true", maxResults: "10", q, key })}`);
+  if (!found.ok) {
+    const body = await found.json().catch(() => null);
+    const err = new Error(`YouTube search ${found.status}`);
+    err.reason = body?.error?.errors?.[0]?.reason ?? null;
+    throw err;
+  }
   const items = (await found.json()).items ?? [];
   const ids = items.map((i) => i.id?.videoId).filter((id) => ID_RE.test(id ?? ""));
   let lengths = new Map();
@@ -154,11 +166,47 @@ async function search(q) {
     const res = await fetch(`https://www.googleapis.com/youtube/v3/videos?${new URLSearchParams({ part: "contentDetails", id: ids.join(","), key })}`);
     if (res.ok) lengths = new Map(((await res.json()).items ?? []).map((v) => [v.id, isoSeconds(v.contentDetails?.duration)]));
   }
-  const results = items
-    .map((i) => ({ yt: i.id?.videoId, title: clip(i.snippet?.title, 120), channel: clip(i.snippet?.channelTitle, 60), duration: lengths.get(i.id?.videoId) || null }))
+  return items
+    .map((i) => ({ yt: i.id?.videoId, title: clip(decodeEntities(i.snippet?.title), 120), channel: clip(decodeEntities(i.snippet?.channelTitle), 60), duration: lengths.get(i.id?.videoId) || null }))
     .filter((r) => ID_RE.test(r.yt ?? "") && (!r.duration || r.duration <= MAX_TRACK_S));
-  if (searchCache.size > 200) searchCache.clear();
-  searchCache.set(q, { at: Date.now(), results });
+}
+
+/** YouTube's search answers with HTML-escaped titles ("Rock &amp; Roll", "Don&#39;t Stop"). */
+export function decodeEntities(text) {
+  const named = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+  return String(text ?? "").replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (whole, code) => {
+    if (code[0] === "#") {
+      const n = code[1].toLowerCase() === "x" ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
+      return Number.isFinite(n) && n > 0 && n < 0x110000 ? String.fromCodePoint(n) : whole;
+    }
+    return named[code.toLowerCase()] ?? whole;
+  });
+}
+
+/**
+ * Search results for `q`, from memory, then from the saved searches (so the same song looked up
+ * by anyone costs YouTube's daily allowance once), then from YouTube.
+ */
+async function search(q) {
+  const hit = searchCache.get(q);
+  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.results;
+  const k = crypto.createHash("sha256").update(q).digest("hex");
+  try {
+    const [row] = await select("snapcal_radio_searches", { select: "results,at", k: `eq.${k}`, limit: "1" });
+    if (row && Array.isArray(row.results) && Date.now() - Date.parse(row.at) < SEARCH_KEEP_MS) {
+      remember(q, row.results);
+      return row.results;
+    }
+  } catch { /* the saved searches are a saving, never a reason to fail */ }
+  const results = await youtubeSearch(q);
+  remember(q, results);
+  if (results.length > 0) {
+    fetch(`${restBase()}/rest/v1/snapcal_radio_searches?on_conflict=k`, {
+      method: "POST",
+      headers: restHeaders({ Prefer: "resolution=merge-duplicates,return=minimal" }),
+      body: JSON.stringify([{ k, q: q.slice(0, 80), results, at: new Date().toISOString() }]),
+    }).catch(() => {});
+  }
   return results;
 }
 
@@ -176,6 +224,7 @@ export async function handleRadio(op, me, body) {
     if (!(await useAllowance(`radio:${me}`, SEARCHES_PER_HOUR, 60))) return fail("quota", "That's a lot of searches. Try again in a little while.");
     try { return { ok: true, results: await search(q.toLowerCase()) }; } catch (err) {
       console.error("radio search:", err);
+      if (err.reason === "quotaExceeded" || err.reason === "dailyLimitExceeded") return fail("searchSpent", "Search is used up for today. Paste a YouTube link, or search again tomorrow.");
       return fail("other", "YouTube search didn't answer. Paste a link instead.");
     }
   }
@@ -202,8 +251,21 @@ export async function handleRadio(op, me, body) {
     return { ok: true };
   }
 
-  const group = String(body.group ?? "").trim();
-  if (!group || !(await isMember(me, group))) return fail("notMember", "You're not in that group.");
+  let group = String(body.group ?? "").trim();
+  // The floating radio (js/ui/radio.js) asks without naming a group: it gets the one of theirs
+  // that has music on or waiting, else the first group they joined; nothing if they're in none.
+  let picked = null;
+  if (op === "radio" && !group) {
+    const mine = await myGroups(me);
+    if (mine.length === 0) return { ok: true, group: null, now: Date.now(), current: null, queue: [], listeners: [], canSearch: Boolean(ytKey()), spotifyClientId: null };
+    const busy = mine.length > 1
+      ? await select("snapcal_radio_tracks", { select: "group_id", group_id: `in.(${mine.map((g) => `"${g.id}"`).join(",")})`, ended_at: "is.null", limit: "100" })
+      : [];
+    picked = mine.find((g) => busy.some((t) => t.group_id === g.id)) ?? mine[0];
+    group = picked.id;
+  } else if (!group || !(await isMember(me, group))) {
+    return fail("notMember", "You're not in that group.");
+  }
 
   if (op === "radioLeave") {
     await remove("snapcal_radio_listeners", { group_id: `eq.${group}`, username: `eq.${me}` });
@@ -251,6 +313,7 @@ export async function handleRadio(op, me, body) {
     const names = new Map(await Promise.all(people.map(async (u) => [u, await displayName(u)])));
     return {
       ok: true,
+      ...(picked ? { group: picked } : {}),
       now: Date.now(),
       current: publicTrack(state.current, names),
       queue: state.queue.map((t) => publicTrack(t, names)),

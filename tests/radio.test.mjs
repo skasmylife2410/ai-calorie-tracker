@@ -2,10 +2,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { stationAt, youtubeId, isoSeconds, MAX_TRACK_S } = await import("../api/_radio.js");
+const { stationAt, youtubeId, isoSeconds, decodeEntities, MAX_TRACK_S } = await import("../api/_radio.js");
 const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
-const { clock, offsetAt, advance, looksLikeLink } = await import("../js/ui/radio.js");
+const { clock, offsetAt, advance, looksLikeLink, thumbOf, dotsOn, initialOf, songOf, placeWidget, snapWidget, widgetShows } = await import("../js/ui/radio.js");
 const { searchText, pickMatch } = await import("../js/ui/radio-spotify.js");
 
 const T0 = Date.parse("2026-12-19T15:00:00Z");
@@ -90,4 +90,73 @@ test("ads: the radio uses YouTube's regular player, so a Premium sign-in in the 
     assert.match(ads.how, /Premium/, "says plainly that it takes YouTube Premium");
     assert.match(ads.how, /iPhone/, "and that iPhone may keep the ads");
   }
+});
+
+test("the screen's small sums: covers, the dot row, a listener's letter, titles from YouTube's search", () => {
+  assert.equal(thumbOf("dQw4w9WgXcQ"), "https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg");
+  assert.equal(thumbOf("dQw4w9WgXcQ", true), "https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg");
+  assert.equal(dotsOn(0, 200, 32), 0);
+  assert.equal(dotsOn(100, 200, 32), 16);
+  assert.equal(dotsOn(500, 200, 32), 32, "never more dots than there are");
+  assert.equal(dotsOn(50, null, 32), 0, "a song of unknown length shows no progress");
+  assert.equal(initialOf("  lina "), "L");
+  assert.equal(initialOf(""), "?");
+  assert.equal(decodeEntities("Tit&iacute; &amp; Rock &#39;n&#39; Roll &quot;Live&quot; &#x1F3B5;"), "Tit&iacute; & Rock 'n' Roll \"Live\" 🎵");
+});
+
+test("every way the server can say no has words in both languages", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const server = await readFile(new URL("../api/_radio.js", import.meta.url), "utf8");
+  const types = [...new Set([...server.matchAll(/fail\("([a-zA-Z]+)"/g)].map((m) => m[1]))];
+  assert.ok(types.length >= 12, "found the server's refusals");
+  for (const lang of ["en", "es"]) {
+    const err = JSON.parse(await readFile(new URL(`../i18n/${lang}.json`, import.meta.url), "utf8")).radio.err;
+    for (const type of types) assert.equal(typeof err[type], "string", `${lang}: radio.err.${type}`);
+  }
+});
+
+test("a YouTube title is shown as a song and its artist", () => {
+  assert.deepEqual(songOf("KAROL G - PROVENZA (Official Video)", "KAROL G"), { name: "PROVENZA", artist: "KAROL G" });
+  assert.deepEqual(songOf("Bad Bunny ft. Chencho Corleone - Me Porto Bonito [Letra] | 4K", "x"), { name: "Me Porto Bonito", artist: "Bad Bunny ft. Chencho Corleone" });
+  assert.deepEqual(songOf("Provenza", "KAROL G - Topic"), { name: "Provenza", artist: "KAROL G" });
+  assert.deepEqual(songOf("Shakira - Hips Don't Lie (Official 4K Video) ft. Wyclef Jean", "Shakira"), { name: "Hips Don't Lie ft. Wyclef Jean", artist: "Shakira" });
+  // what makes it a different song stays
+  assert.equal(songOf("Feid - Normal (Remix)", "Feid").name, "Normal (Remix)");
+  assert.equal(songOf("Soda Stereo - De Música Ligera (En Vivo)", "SodaStereoVEVO").name, "De Música Ligera (En Vivo)");
+  // nothing to go on: the title as it is
+  assert.deepEqual(songOf("(Official Video)", ""), { name: "(Official Video)", artist: "" });
+  assert.deepEqual(songOf("Mi canción favorita", "ShakiraVEVO"), { name: "Mi canción favorita", artist: "Shakira" });
+});
+
+test("the floating radio rests against a side, between the status bar and the tab bar", () => {
+  const view = { w: 393, h: 852 };
+  const card = { w: 200, h: 190 };
+  // by default: low on the right
+  const at = placeWidget(null, card, view);
+  assert.equal(at.left, 393 - 200 - 12);
+  assert.ok(at.top > 400 && at.top + card.h < 852 - 112, "above the tab bar");
+  // dragged and let go near the top left: it remembers the left side and the top
+  const pos = snapWidget({ left: 30, top: 10 }, card, view);
+  assert.deepEqual(pos, { right: false, y: 0 });
+  assert.deepEqual(placeWidget(pos, card, view), { left: 12, top: 56 });
+  // let go past the bottom: it comes back up above the tab bar
+  const low = snapWidget({ left: 250, top: 800 }, card, view);
+  assert.deepEqual(low, { right: true, y: 1 });
+  assert.equal(placeWidget(low, card, view).top + card.h, 852 - 112);
+  // the same place holds on another phone, and a tiny screen never throws it off the top
+  assert.equal(placeWidget(pos, card, { w: 360, h: 640 }).left, 12);
+  assert.equal(placeWidget(low, card, { w: 360, h: 300 }).top, 56);
+});
+
+test("closing the floating radio: gone for that music, back when music next comes on", () => {
+  assert.deepEqual(widgetShows(null, "silent"), { show: true, closedIn: null });
+  assert.deepEqual(widgetShows(null, "on"), { show: true, closedIn: null });
+  // closed while nothing played: stays away until someone puts music on
+  assert.deepEqual(widgetShows("silent", "silent"), { show: false, closedIn: "silent" });
+  assert.deepEqual(widgetShows("silent", "on"), { show: true, closedIn: null });
+  // closed with music on: away while it lasts, and through the silence after…
+  assert.deepEqual(widgetShows("on", "on"), { show: false, closedIn: "on" });
+  assert.deepEqual(widgetShows("on", "silent"), { show: false, closedIn: "silent" });
+  // …and back for the next music
+  assert.deepEqual(widgetShows(widgetShows("on", "silent").closedIn, "on"), { show: true, closedIn: null });
 });

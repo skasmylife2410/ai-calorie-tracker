@@ -370,6 +370,10 @@ export function renderLiveCard(el, { group } = {}) {
         ${plansHtml(plans)}
       </div>`;
     wirePlans(el, plans, { group });
+    // The radio floats over the whole app (js/ui/radio.js). This opens it from here too, so it
+    // can always be found again after someone closed it.
+    el.querySelector(".pl-new")?.insertAdjacentHTML("afterend", `<button type="button" class="pl-new pl-radio" data-rd-show>${icon("speaker", { size: 15 })}${t("radio.title")}</button>`);
+    el.querySelector("[data-rd-show]")?.addEventListener("click", () => import("./radio.js").then((m) => m.showRadio(group)).catch(() => {}));
     el.querySelector("[data-lv-go]")?.addEventListener("click", () => openGoLive({ group }));
     el.querySelectorAll("[data-lv-open]").forEach((b) => b.addEventListener("click", () => openFeed(others, b.dataset.lvOpen)));
     if (pendingLive) {

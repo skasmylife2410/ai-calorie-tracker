@@ -531,7 +531,7 @@ function render() {
   const days = dayList(range);
   // one chart for everyone: % of goal, calories or protein, with people picked out (js/ui/us-together.js)
   const chart = `<section class="tg-section" id="us-chart"></section>`;
-  const live = body.id === "us-tab-body" ? `<section id="us-live" class="us-live"></section><section id="us-radio" class="us-live"></section>` : "";
+  const live = body.id === "us-tab-body" ? `<section id="us-live" class="us-live"></section>` : "";
   body.innerHTML = groupBarHtml() + invitedHtml(people) + live + `<section id="us-coach" class="us-coach"></section><section id="us-push"></section><section class="us-recap" id="us-recap"></section>` + quietHtml(people) + todayHtml(people) + chart +
     (people.length === 1 ? `<p class="tg-note">${t("groups.onlyYou", { name: escHtml(data.group?.name ?? "") })}</p>` : "");
   body.querySelectorAll("[data-group]").forEach((b) => b.addEventListener("click", () => {
@@ -552,7 +552,6 @@ function render() {
     const groups = data.groups ?? [];
     const group = data.group ?? groups.find((g) => g.id === groupId) ?? groups[0];
     import("./ui/live.js").then((m) => m.renderLiveCard(body.querySelector("#us-live"), { group })).catch(() => {});
-    import("./ui/radio.js").then((m) => m.renderRadioCard(body.querySelector("#us-radio"), { group })).catch(() => {});
   }
   if (body.id === "us-tab-body") renderPushCard(body.querySelector("#us-push")); // in the app only, not us.html
   renderRecap(body.querySelector("#us-recap"), { lang: currentLanguage() === "es" ? "es" : "en" });

@@ -8,7 +8,11 @@ delete process.env.YOUTUBE_API_KEY;
 
 let TRACKS = [];
 let LISTENERS = [];
-const MEMBERS = { family: ["ana", "luis"] };
+let SAVED = [];
+let API_CALLS = [];
+let QUOTA_OUT = false;
+const MEMBERS = { family: ["ana", "luis"], gym: ["ana"] };
+const GROUPS = [{ id: "family", name: "Familia" }, { id: "gym", name: "Gym" }];
 const eq = (u, k) => { const v = u.searchParams.get(k); return v?.startsWith("eq.") ? decodeURIComponent(v.slice(3)) : undefined; };
 globalThis.fetch = async (url, opts = {}) => {
   const u = new URL(url);
@@ -19,11 +23,27 @@ globalThis.fetch = async (url, opts = {}) => {
     if (id === "PRIVATE0000") return json({}, 401);
     return json({ title: `Song ${id}`, author_name: "Artist" });
   }
+  if (u.hostname === "www.googleapis.com") {
+    API_CALLS.push(u.pathname);
+    if (QUOTA_OUT) return json({ error: { errors: [{ reason: "quotaExceeded" }] } }, 403);
+    if (u.pathname.endsWith("/search")) return json({ items: [
+      { id: { videoId: "aaaaaaaaaaa" }, snippet: { title: "KAROL G - PROVENZA (Official Video)", channelTitle: "KAROL G" } },
+      { id: { videoId: "bbbbbbbbbbb" }, snippet: { title: "Mix &amp; Match 2 hours", channelTitle: "DJ" } },
+    ] });
+    return json({ items: [{ id: "aaaaaaaaaaa", contentDetails: { duration: "PT3M30S" } }, { id: "bbbbbbbbbbb", contentDetails: { duration: "PT2H" } }] });
+  }
   const table = u.pathname.split("/").pop();
+  if (table === "snapcal_radio_searches") {
+    if (method === "POST") { SAVED.push(...JSON.parse(opts.body)); return json([]); }
+    return json(SAVED.filter((r) => r.k === eq(u, "k")));
+  }
+  if (table === "snapcal_auth_failures") return json([]);
   if (table === "snapcal_group_members") {
     const g = eq(u, "group_id"), who = eq(u, "username");
+    if (!g) return json(Object.keys(MEMBERS).filter((id) => MEMBERS[id].includes(who)).map((group_id) => ({ group_id })));
     return json((MEMBERS[g] ?? []).filter((m) => !who || m === who).map((username) => ({ username })));
   }
+  if (table === "snapcal_groups") return json(GROUPS);
   if (table === "snapcal_profile" || table === "snapcal_push_subs") return json([]);
   if (table === "snapcal_radio_listeners") {
     if (method === "POST") { LISTENERS.push(...JSON.parse(opts.body)); return json([]); }
@@ -31,7 +51,8 @@ globalThis.fetch = async (url, opts = {}) => {
     return json(LISTENERS);
   }
   if (table === "snapcal_radio_tracks") {
-    const match = (t) => (eq(u, "id") === undefined || t.id === eq(u, "id")) && (eq(u, "group_id") === undefined || t.group_id === eq(u, "group_id"))
+    const among = u.searchParams.get("group_id")?.startsWith("in.(") ? u.searchParams.get("group_id").slice(4, -1).split(",").map((g) => g.replace(/"/g, "")) : null;
+    const match = (t) => (eq(u, "id") === undefined || t.id === eq(u, "id")) && (among ? among.includes(t.group_id) : eq(u, "group_id") === undefined || t.group_id === eq(u, "group_id"))
       && (u.searchParams.get("ended_at") !== "is.null" || !t.ended_at) && (u.searchParams.get("started_at") !== "is.null" || !t.started_at)
       && (u.searchParams.get("duration_s") !== "is.null" || !t.duration_s);
     if (method === "POST") { TRACKS.push(...JSON.parse(opts.body).map((t) => ({ started_at: null, ended_at: null, ...t }))); return json([]); }
@@ -89,4 +110,40 @@ test("the song starts for the first listener, reports its length once, and can b
 
 test("search says so when there's no YouTube key", async () => {
   assert.equal((await handleRadio("radioSearch", "ana", { q: "karol g" })).errorType, "noSearch");
+});
+
+test("search by name: results from YouTube, songs only, and the same search again costs nothing", async () => {
+  process.env.YOUTUBE_API_KEY = "test-key";
+  SAVED = []; API_CALLS = []; QUOTA_OUT = false;
+  const out = await handleRadio("radioSearch", "ana", { q: "Karol G Provenza" });
+  assert.equal(out.ok, true);
+  assert.deepEqual(out.results, [{ yt: "aaaaaaaaaaa", title: "KAROL G - PROVENZA (Official Video)", channel: "KAROL G", duration: 210 }], "the two-hour mix is left out");
+  assert.equal(API_CALLS.length, 2, "one search and one look-up of the lengths");
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(SAVED.length, 1, "kept for next time");
+  // again, by someone else, in another capital-letter mood: no call to YouTube
+  const again = await handleRadio("radioSearch", "luis", { q: "KAROL G PROVENZA" });
+  assert.deepEqual(again.results, out.results);
+  assert.equal(API_CALLS.length, 2);
+  // the day's allowance is gone: say so, and say what still works
+  QUOTA_OUT = true;
+  const spent = await handleRadio("radioSearch", "ana", { q: "something new" });
+  assert.equal(spent.errorType, "searchSpent");
+  QUOTA_OUT = false;
+  delete process.env.YOUTUBE_API_KEY;
+});
+
+test("the floating radio asks without a group: the one with music on, else the first; nothing for someone in no group", async () => {
+  TRACKS = []; LISTENERS = [];
+  const quiet = await handleRadio("radio", "ana", {});
+  assert.deepEqual(quiet.group, { id: "family", name: "Familia" });
+  assert.equal(quiet.current, null);
+  await handleRadio("radioAdd", "ana", { group: "gym", url: link("ccccccccccc") });
+  const on = await handleRadio("radio", "ana", {});
+  assert.deepEqual(on.group, { id: "gym", name: "Gym" }, "the group where a song is waiting");
+  assert.equal(on.queue.length, 1);
+  assert.equal(on.current, null, "a glance doesn't start the music");
+  const none = await handleRadio("radio", "stranger", {});
+  assert.equal(none.ok, true);
+  assert.equal(none.group, null);
 });

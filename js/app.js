@@ -57,6 +57,8 @@ function preloadLater() {
       import("./us.js").then((m) => m.prefetchUs()).catch(() => {});
       // the Us tab pulses while someone in your groups is live (js/ui/live.js)
       import("./ui/live.js").then((m) => m.watchLive()).catch(() => {});
+      // the group radio floats over every tab (js/ui/radio.js)
+      import("./ui/radio.js").then((m) => m.watchRadio()).catch(() => {});
       import("./ui/shared-tab.js").then((m) => m.prefetchShared()).catch(() => {});
     }
   };
@@ -336,12 +338,7 @@ function openFromUrl(href) {
   if (!hasProfile) return false;
   // back from Spotify's sign-in (js/ui/radio-spotify.js), or a "put the radio on" notification
   if (radio || (code && state)) {
-    const open = () => import("./ui/radio.js").then((m) => {
-      m.requestRadioOpen();
-      if (popupOpen) setPopupOpen(false);
-      selectedTab = "us";
-      renderShell();
-    });
+    const open = () => import("./ui/radio.js").then((m) => m.requestRadioOpen());
     if (radio) { open().catch(() => {}); return true; }
     import("./ui/radio-spotify.js")
       .then((m) => (m.isSpotifyReturn(state) ? m.finishSpotifyLogin(code, state).then(open) : null))
