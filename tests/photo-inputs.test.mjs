@@ -25,3 +25,19 @@ test("leftovers, size check, label photo, the voice note's photo and the describ
   const scan = await readFile(new URL("../js/ui/scan.js", import.meta.url), "utf8");
   assert.match(scan, /photoOnly \? `<div class="scan-photo-title">/, "photo-only hides the Food / Barcode / Label switch");
 });
+
+test("the shutter makes its picture in one step and closes the camera at once", async () => {
+  const scan = await readFile(new URL("../js/ui/scan.js", import.meta.url), "utf8");
+  // it used to encode the full frame, decode it, shrink it and encode it twice more, all with the camera still showing
+  assert.ok(!/toBlob\(/.test(scan), "no full-size JPEG is made on the way");
+  assert.match(scan, /dataUrl = frameToJpeg\(video, video\.videoWidth, video\.videoHeight, scanPreset\(/, "the frame is drawn at its final size");
+  assert.match(scan, /hold\(\{ flash: true \}\);[\s\S]{0,160}afterPaint\(\(\) => deliver\(/, "the view freezes with a blink, then the photo is handed over on the next frame");
+  assert.match(scan, /close\(\{ fast: result\.type !== "barcode" \}\)/, "a photo closes the camera without the slide");
+  assert.match(scan, /if \(mode === "barcode" \|\| cameraState !== "ready" \|\| taking\) return;/, "a second tap on the shutter does nothing");
+  const resize = await readFile(new URL("../js/resize.js", import.meta.url), "utf8");
+  assert.ok(!/toBlob\(/.test(resize), "a picked photo is encoded once, not twice");
+  const app = await readFile(new URL("../js/app.js", import.meta.url), "utf8");
+  const handler = app.slice(app.indexOf("function handleCameraResult"), app.indexOf("/** BarcodeLookupProgressView"));
+  assert.match(handler, /holdRenders\(FLY_MS\);[\s\S]*enqueuePhoto\([\s\S]*flyPhotoToDock\(/, "the loading capsule comes before Home is redrawn");
+  assert.ok(!/renderShell\(\)/.test(handler), "Home is not rebuilt from scratch after a photo");
+});

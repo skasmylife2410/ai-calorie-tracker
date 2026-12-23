@@ -46,6 +46,24 @@ export function computeTargetSize(width, height, maxEdge = MAX_EDGE) {
   return { width: width * scale, height: height * scale };
 }
 
+/**
+ * A camera frame straight to the small JPEG that gets analysed, in one step and without waiting:
+ * the frame is drawn at its final size and encoded once. (The shutter used to encode the full
+ * frame, decode it again and encode it twice more, with the camera still on screen meanwhile.)
+ * A video frame is already upright, so there is no EXIF to read.
+ * @returns {string} a data: URL
+ */
+export function frameToJpeg(source, srcWidth, srcHeight, { maxEdge = MAX_EDGE, quality = JPEG_QUALITY } = {}) {
+  const target = computeTargetSize(srcWidth, srcHeight, maxEdge);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(target.width));
+  canvas.height = Math.max(1, Math.round(target.height));
+  const ctx = canvas.getContext("2d");
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", quality);
+}
+
 /** Reads the EXIF orientation tag (0x0112) from a JPEG ArrayBuffer. Returns 1 (identity) if absent/not JPEG. */
 export function readExifOrientation(buffer) {
   const view = new DataView(buffer);
@@ -125,7 +143,7 @@ function isSwappedOrientation(orientation) {
  * with EXIF orientation handled.
  * @param {Blob} blobOrFile
  * @param {{maxEdge?:number, quality?:number}} [options]
- * @returns {Promise<{blob:Blob, dataUrl:string, width:number, height:number}>}
+ * @returns {Promise<{dataUrl:string, width:number, height:number}>}
  */
 export async function resizeImage(blobOrFile, { maxEdge = MAX_EDGE, quality = JPEG_QUALITY } = {}) {
   let bitmap = null;
@@ -182,9 +200,9 @@ export async function resizeImage(blobOrFile, { maxEdge = MAX_EDGE, quality = JP
 
   if (typeof bitmap.close === "function") bitmap.close();
 
-  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+  // encoded once: the data: URL is what the app keeps and sends
   const dataUrl = canvas.toDataURL("image/jpeg", quality);
-  return { blob, dataUrl, width: canvas.width, height: canvas.height };
+  return { dataUrl, width: canvas.width, height: canvas.height };
 }
 
 function decodeViaImageElement(blob) {

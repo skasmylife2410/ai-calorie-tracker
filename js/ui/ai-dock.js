@@ -14,6 +14,7 @@ import { icon } from "./icons.js";
 import { t, formatNumber } from "../i18n.js";
 
 const DOTS = 24;
+export const FLY_MS = 560; // the photo's trip from full screen into the capsule
 const DONE_MS = 7000; // how long the "found it" capsule stays
 const TICK_MS = 250;
 
@@ -211,11 +212,11 @@ export function flyPhotoToDock(dataUrl) {
     // the real size of the capsule's photo is 52px; it lands there, rounding as it goes
     const anim = img.animate([
       { left: "0px", top: "0px", width: `${w}px`, height: `${h}px`, borderRadius: "0px", opacity: 1 },
-      { left: `${w * 0.06}px`, top: `${h * 0.08}px`, width: `${w * 0.88}px`, height: `${h * 0.62}px`, borderRadius: "28px", opacity: 1, offset: 0.35 },
+      { left: `${w * 0.06}px`, top: `${h * 0.08}px`, width: `${w * 0.88}px`, height: `${h * 0.62}px`, borderRadius: "28px", opacity: 1, offset: 0.3 },
       { left: `${to.left}px`, top: `${to.top}px`, width: `${to.width}px`, height: `${to.height}px`, borderRadius: "14px", opacity: 1 },
-    ], { duration: 720, easing: "cubic-bezier(.3,.7,.1,1)", fill: "forwards" });
+    ], { duration: FLY_MS, easing: "cubic-bezier(.3,.7,.1,1)", fill: "forwards" });
     anim.onfinish = done;
     anim.oncancel = done;
-    setTimeout(done, 1200);
+    setTimeout(done, FLY_MS + 500);
   });
 }

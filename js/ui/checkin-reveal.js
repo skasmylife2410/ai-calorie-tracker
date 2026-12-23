@@ -5,6 +5,7 @@
 // monthly-review.js, for Progress › See it again.)
 
 import * as store from "../store.js";
+import { enterLayer } from "../back.js";
 import { t, formatNumber, formatDate } from "../i18n.js";
 import { sfx } from "../sounds.js";
 import { REVIEW_EVERY_DAYS, RECOMP_LEAN_KG_PER_WEEK } from "../nutrition.js";
@@ -121,10 +122,12 @@ function mount(html) {
   root.innerHTML = html;
   document.body.appendChild(root);
   requestAnimationFrame(() => root.classList.add("is-in"));
+  root.leaveBack = enterLayer(() => unmount(root)); // the phone's Back button closes it
   return root;
 }
 
 function unmount(root) {
+  root.leaveBack?.();
   root.classList.remove("is-in");
   setTimeout(() => root.remove(), reduced() ? 0 : 260);
 }

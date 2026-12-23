@@ -1,6 +1,7 @@
 // profile.js — Profile / Settings tab (ProfileSettingsView in ContentView.swift), SPEC-UI.md §3.
 
 import { DIETS, cleanDiets, toggleDiet } from "../diets.js";
+import { enterLayer } from "../back.js";
 import { isStandalone } from "../install.js";
 import { openInstallSheet } from "./install-guide.js";
 import * as store from "../store.js";
@@ -396,10 +397,13 @@ function wireRedo(container) {
     document.body.appendChild(overlay);
     document.body.classList.add("setup-open"); // stop the page behind from scrolling
 
+    let leave = () => {};
     const close = () => {
+      leave();
       overlay.remove();
       document.body.classList.remove("setup-open");
     };
+    leave = enterLayer(close); // the phone's Back button is Cancel
     overlay.querySelector("#setup-cancel").addEventListener("click", close);
 
     renderOnboarding(overlay.querySelector("#setup-body"), () => {

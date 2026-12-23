@@ -135,6 +135,12 @@ test("the floating radio rests against a side, between the status bar and the ta
   const at = placeWidget(null, card, view);
   assert.equal(at.left, 393 - 200 - 12);
   assert.ok(at.top > 400 && at.top + card.h < 852 - 112, "above the tab bar");
+  // the small silent pill rests higher than the card: low down it sat on Home's water buttons
+  const pill = { w: 124, h: 46 };
+  const pillAt = placeWidget(null, pill, view);
+  assert.equal(pillAt.left, 393 - 124 - 12);
+  assert.ok(pillAt.top > 250 && pillAt.top < 330, `pill at ${pillAt.top}`);
+  assert.ok(placeWidget({ right: true, y: 0.9 }, pill, view).top > 600, "moved by hand, it stays where it was put");
   // dragged and let go near the top left: it remembers the left side and the top
   const pos = snapWidget({ left: 30, top: 10 }, card, view);
   assert.deepEqual(pos, { right: false, y: 0 });

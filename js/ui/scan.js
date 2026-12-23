@@ -5,7 +5,7 @@
 // barcode entry fallback. Barcode decoding: native BarcodeDetector when available, else the
 // vendored zbar-wasm polyfill (no runtime CDN dependency).
 
-import { resizeImage, scanPreset } from "../resize.js";
+import { resizeImage, frameToJpeg, scanPreset } from "../resize.js";
 import { sfx } from "../sounds.js";
 import { t } from "../i18n.js";
 import * as store from "../store.js";
@@ -81,6 +81,7 @@ export function openCameraScan({ onResult, photoOnly = "" }) {
   let barcodeTimer = null;
   let detector = null;
   let closed = false;
+  let taking = false; // a picture is on its way: no second shutter, no mode change
 
   openFullScreenCover({
     onClosed: () => {
@@ -90,11 +91,36 @@ export function openCameraScan({ onResult, photoOnly = "" }) {
     },
     render(panel, close) {
       const deliver = (result) => {
-        if (didDeliver) return;
+        // closed meanwhile (its X, or the phone's Back button, while a picked photo was still
+        // opening): they changed their mind, so nothing is logged
+        if (didDeliver || !panel.isConnected || !panel.classList.contains("visible")) return;
         didDeliver = true;
         if (result.type === "barcode") sfx("scan"); // with its own buzz on phones that allow it
-        close();
+        // a photo is wanted where it's going, now: the camera is gone at once instead of sliding away
+        close({ fast: result.type !== "barcode" });
         onResult(result);
+      };
+
+      /** The picture is taken: the view holds still, the controls step back, nothing else is tappable. */
+      const hold = ({ flash = false } = {}) => {
+        taking = true;
+        panel.querySelector("#scan-video")?.pause();
+        const screen = panel.querySelector(".scan-screen");
+        screen?.classList.add("is-taken");
+        if (flash) screen?.classList.add("has-flash");
+      };
+      const letGo = () => {
+        taking = false;
+        const screen = panel.querySelector(".scan-screen");
+        screen?.classList.remove("is-taken", "has-flash");
+        panel.querySelector("#scan-video")?.play?.()?.catch?.(() => {});
+      };
+      /** Runs once the screen has drawn, so what was just shown is seen before heavier work starts. */
+      const afterPaint = (fn) => {
+        let ran = false;
+        const go = () => { if (!ran) { ran = true; fn(); } };
+        requestAnimationFrame(() => setTimeout(go, 0));
+        setTimeout(go, 120); // a tab in the background draws no frames
       };
 
       const renderScreen = () => {
@@ -104,6 +130,8 @@ export function openCameraScan({ onResult, photoOnly = "" }) {
             <div class="scan-topbar">
               <button class="scan-close-btn" id="scan-close">${icon("xmark", { size: 18 })}</button>
             </div>
+            <div class="scan-flash" aria-hidden="true"></div>
+            <div class="scan-working" role="status"><div class="spinner"></div></div>
             <div class="scan-spacer"></div>
             ${centerHtml()}
             <div class="scan-spacer"></div>
@@ -136,6 +164,8 @@ export function openCameraScan({ onResult, photoOnly = "" }) {
           </div>
         `;
         wireScreen();
+        // redrawn while a picked photo is still opening (the camera came ready meanwhile)
+        if (taking) panel.querySelector(".scan-screen")?.classList.add("is-taken", "is-working");
       };
 
       const centerHtml = () => {
@@ -180,7 +210,7 @@ export function openCameraScan({ onResult, photoOnly = "" }) {
         panel.querySelectorAll("[data-mode]").forEach((chip) => {
           chip.addEventListener("click", () => {
             const next = chip.dataset.mode;
-            if (next === mode) return;
+            if (next === mode || taking) return;
             mode = next;
             if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") navigator.vibrate(8);
             if (mode === "barcode" && cameraState === "ready") startBarcodeLoop();
@@ -191,7 +221,7 @@ export function openCameraScan({ onResult, photoOnly = "" }) {
 
         const flashBtn = panel.querySelector("#scan-flash");
         flashBtn.addEventListener("click", async () => {
-          if (!torchSupported || !stream) return;
+          if (!torchSupported || !stream || taking) return;
           torchOn = !torchOn;
           const track = stream.getVideoTracks()[0];
           try {
@@ -203,25 +233,29 @@ export function openCameraScan({ onResult, photoOnly = "" }) {
         });
 
         const shutterBtn = panel.querySelector("#scan-shutter");
-        shutterBtn.addEventListener("click", async () => {
-          if (mode === "barcode" || cameraState !== "ready") return;
+        shutterBtn.addEventListener("click", () => {
+          if (mode === "barcode" || cameraState !== "ready" || taking) return;
           const video = panel.querySelector("#scan-video");
           if (!video || !video.videoWidth) return;
           sfx("shutter");
-          const canvas = document.createElement("canvas");
-          canvas.width = video.videoWidth;
-          canvas.height = video.videoHeight;
-          canvas.getContext("2d").drawImage(video, 0, 0);
-          const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
-          if (!blob) return;
-          const { dataUrl } = await resizeImage(blob, scanPreset(store.getProfile().scanQuality));
-          deliver({ type: mode === "label" ? "labelPhoto" : "foodPhoto", dataUrl, note: noteText.trim() || null });
+          // The frame under the finger, at the size that gets analysed, in one step; then the
+          // view freezes on it with a blink, and the camera closes on the very next frame.
+          let dataUrl = "";
+          try {
+            dataUrl = frameToJpeg(video, video.videoWidth, video.videoHeight, scanPreset(store.getProfile().scanQuality));
+          } catch (err) {
+            console.warn("scan.js: could not read the camera frame", err);
+          }
+          if (!dataUrl || dataUrl.length < 100) return;
+          hold({ flash: true });
+          const type = mode === "label" ? "labelPhoto" : "foodPhoto";
+          afterPaint(() => deliver({ type, dataUrl, note: noteText.trim() || null }));
         });
 
         panel.querySelector("#scan-note")?.addEventListener("input", (e) => { noteText = e.target.value; });
 
         const fileInput = panel.querySelector("#scan-file-input");
-        panel.querySelector("#scan-library").addEventListener("click", () => fileInput.click());
+        panel.querySelector("#scan-library").addEventListener("click", () => { if (!taking) fileInput.click(); });
         fileInput.addEventListener("change", async () => {
           const file = fileInput.files && fileInput.files[0];
           if (!file) return;
@@ -249,8 +283,20 @@ export function openCameraScan({ onResult, photoOnly = "" }) {
             panel.querySelector("#manual-barcode-input")?.focus();
             return;
           }
-          const { dataUrl } = await resizeImage(file, scanPreset(store.getProfile().scanQuality));
-          deliver({ type: mode === "label" ? "labelPhoto" : "foodPhoto", dataUrl, note: noteText.trim() || null });
+          // a 12 MP photo from the library takes a moment to open: say so at once instead of
+          // leaving the camera running as if nothing had been picked
+          if (taking) return;
+          hold();
+          panel.querySelector(".scan-screen")?.classList.add("is-working");
+          fileInput.value = "";
+          try {
+            const { dataUrl } = await resizeImage(file, scanPreset(store.getProfile().scanQuality));
+            deliver({ type: mode === "label" ? "labelPhoto" : "foodPhoto", dataUrl, note: noteText.trim() || null });
+          } catch (err) {
+            console.warn("scan.js: could not open the picked photo", err);
+            panel.querySelector(".scan-screen")?.classList.remove("is-working");
+            letGo();
+          }
         });
 
         const manualInput = panel.querySelector("#manual-barcode-input");

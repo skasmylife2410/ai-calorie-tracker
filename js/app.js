@@ -24,7 +24,8 @@ import { openSheet, navBar, wireNavBar } from "./ui/sheet.js";
 import { refreshPush, clearBadge } from "./push.js";
 import { maybeShowWhatsNew } from "./ui/push-ui.js";
 import { maybeShowGoalsUpdate } from "./ui/goals-update.js";
-import { watchAnalysis, flyPhotoToDock } from "./ui/ai-dock.js";
+import { watchAnalysis, flyPhotoToDock, FLY_MS } from "./ui/ai-dock.js";
+import { enterLayer } from "./back.js";
 
 // Screens and sheets that aren't on Home load the first time they're opened, and in the
 // background once Home is up, so opening the app parses far less code. (The service worker
@@ -348,16 +349,10 @@ function openFromUrl(href) {
   // the old Today tab now lives on Home as the "Today's meals" mini tab
   if (tab === "today") {
     try { localStorage.setItem("snapcal.homeMealsOpen", "1"); } catch { /* private mode */ }
-    if (popupOpen) setPopupOpen(false);
-    selectedTab = "home";
-    renderShell();
+    goToTab("home", { shell: true });
     return true;
   }
-  if (tab && TABS.some((x) => x.id === tab)) {
-    if (popupOpen) setPopupOpen(false);
-    selectedTab = tab;
-    renderShell();
-  }
+  if (tab && TABS.some((x) => x.id === tab)) goToTab(tab, { shell: true });
   if (whatsNew) maybeShowWhatsNew({ force: true }).catch(() => {});
   if (goals) { try { store.syncLearnedTdeeFlag(); } catch { /* never block the app */ } maybeShowGoalsUpdate({ force: true }); }
   // the "X is sharing their meals with you" notification opens the coach list
@@ -445,10 +440,8 @@ function wireShell() {
     btn.addEventListener("click", () => {
       if (popupOpen) setPopupOpen(false);
       if (btn.dataset.tab === selectedTab) return;
-      selectedTab = btn.dataset.tab;
+      goToTab(btn.dataset.tab);
       applyIfPending(); // switching tabs is a natural moment to pick up a waiting update
-      appRoot.querySelectorAll("[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === selectedTab));
-      renderCurrentTab();
     });
   });
 
@@ -472,8 +465,12 @@ function wireShell() {
   });
 }
 
+let leavePopup = null;
 function setPopupOpen(open) {
   popupOpen = open;
+  // the phone's Back button closes the + menu
+  leavePopup?.();
+  leavePopup = open ? enterLayer(() => setPopupOpen(false)) : null;
   const scrim = appRoot.querySelector("#fab-scrim");
   const popup = appRoot.querySelector("#fab-popup");
   const fabBtn = appRoot.querySelector("#fab-btn");
@@ -544,11 +541,56 @@ function handleTileAction(tileId) {
   }
 }
 
-/** Lets a screen move to another tab, e.g. Home's avatar opening Profile. */
-globalThis.snapcalGoTo = (tab) => {
+// Each tab keeps its own place on the page. They all scroll in the same area, so a tab used to
+// open wherever the last one had been left (Us halfway down, because Home was), and coming
+// back from Profile dropped Home at the top.
+const scrollOf = new Map();
+function rememberScroll() {
+  const content = document.getElementById("tab-content");
+  if (content) scrollOf.set(selectedTab, content.scrollTop);
+}
+function restoreScroll() {
+  const content = document.getElementById("tab-content");
+  if (!content) return;
+  const tab = selectedTab;
+  const want = tab === "profile" ? 0 : scrollOf.get(tab) ?? 0; // Profile always opens at its top
+  content.scrollTop = want;
+  if (want <= 0 || content.scrollTop >= want - 1) return;
+  // Us and Shared ask the server first: try again as their content arrives, unless the person
+  // has started scrolling on their own
+  let stopped = false;
+  const stop = () => { stopped = true; };
+  content.addEventListener("touchstart", stop, { passive: true, once: true });
+  content.addEventListener("wheel", stop, { passive: true, once: true });
+  const until = Date.now() + 2500;
+  const again = () => {
+    if (stopped || selectedTab !== tab || !content.isConnected || Date.now() > until) return;
+    content.scrollTop = want;
+    if (content.scrollTop < want - 1) setTimeout(again, 80);
+  };
+  setTimeout(again, 80);
+}
+
+let leaveProfile = null;
+/** Moves to a tab or to Profile, each keeping its place. `shell`: redraw the bars as well. */
+function goToTab(tab, { shell = false } = {}) {
+  if (popupOpen) setPopupOpen(false);
+  rememberScroll();
   selectedTab = tab;
-  renderShell();
-};
+  // Profile is a page over Home with its own "‹ Home": the phone's Back button takes that way too
+  leaveProfile?.();
+  leaveProfile = tab === "profile" ? enterLayer(() => goToTab("home", { shell: true })) : null;
+  if (shell || !document.getElementById("tab-content")) {
+    renderShell();
+  } else {
+    appRoot.querySelectorAll("[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === selectedTab));
+    renderCurrentTab();
+  }
+  restoreScroll();
+}
+
+/** Lets a screen move to another tab, e.g. Home's avatar opening Profile. */
+globalThis.snapcalGoTo = (tab) => goToTab(tab, { shell: true });
 
 /** Over budget today → meltdown; two days without a meal → gloom (see js/mood.js). */
 function refreshMood() {
@@ -575,13 +617,22 @@ function refreshMood() {
 // never wipes a comment being typed).
 let renderQueued = false;
 let rendering = false;
+let holdUntil = 0;
 function scheduleRender() {
   if (renderQueued || rendering || selectedTab === "shared") return;
   renderQueued = true;
-  queueMicrotask(() => {
+  const run = () => {
     renderQueued = false;
     renderCurrentTab();
-  });
+  };
+  const wait = holdUntil - Date.now();
+  if (wait > 0) setTimeout(run, wait);
+  else queueMicrotask(run);
+}
+
+/** Puts off redrawing the tab for a moment, while something that must stay smooth is on screen. */
+function holdRenders(ms) {
+  holdUntil = Date.now() + ms;
 }
 
 function renderCurrentTab() {
@@ -602,16 +653,16 @@ function renderCurrentTab() {
 // ---------------------------------------------------------------------------
 
 function handleCameraResult(result) {
-  if (result.type === "foodPhoto") {
+  if (result.type === "foodPhoto" || result.type === "labelPhoto") {
+    // The loading capsule comes first: Home is drawn again only once the picture has landed in
+    // it. (Home used to be rebuilt twice here, with the camera still on screen meanwhile.)
+    holdRenders(FLY_MS);
     // anything typed on the camera screen goes to the model with the picture
-    queue.enqueuePhoto(result.dataUrl, "meal", { description: result.note ?? null });
-    selectedTab = "home";
-    renderShell();
-    flyPhotoToDock(result.dataUrl);
-  } else if (result.type === "labelPhoto") {
-    queue.enqueuePhoto(result.dataUrl, "label", { description: result.note ?? null });
-    selectedTab = "home";
-    renderShell();
+    queue.enqueuePhoto(result.dataUrl, result.type === "labelPhoto" ? "label" : "meal", { description: result.note ?? null });
+    if (selectedTab !== "home") { // the meal is on Home: go there
+      holdUntil = 0;
+      goToTab("home");
+    }
     flyPhotoToDock(result.dataUrl);
   } else if (result.type === "barcode") {
     startBarcodeFlow(result.code);

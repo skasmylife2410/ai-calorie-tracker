@@ -15,6 +15,7 @@
 // Outside Boca0 (phone locked, another app) phones stop a YouTube player: only Spotify carries on.
 
 import { apiFetch } from "../net.js";
+import { enterLayer } from "../back.js";
 import { t } from "../i18n.js";
 import { icon } from "./icons.js";
 
@@ -132,11 +133,16 @@ const EDGE = 12;            // px from the side it rests against
 const TOP_CLEAR = 56;       // it stays below the status bar…
 const BOTTOM_CLEAR = 112;   // …and above the tab bar
 const DEFAULT_POS = Object.freeze({ right: true, y: 0.78 }); // low on the right, clear of the bars at the bottom
+// The small "Radio" pill shown while nobody has music on rests higher: at 0.78 it sat on top of
+// Home's water buttons (and on other controls on smaller phones). Measured over four phone sizes,
+// two languages and every tab, 0.36 is the height where it covers the fewest things to tap.
+const PILL_Y = 0.36;
+const PILL_MAX_H = 80; // taller than this is the card with a cover, which keeps the low spot
 
 /** Where a widget `size` big rests for a remembered position ({ right, y: 0–1 }) on a `view` screen. */
 export function placeWidget(pos, size, view) {
   const travel = Math.max(0, view.h - BOTTOM_CLEAR - TOP_CLEAR - size.h);
-  const y = Math.min(1, Math.max(0, Number(pos?.y ?? DEFAULT_POS.y)));
+  const y = Math.min(1, Math.max(0, Number(pos?.y ?? (size.h <= PILL_MAX_H ? PILL_Y : DEFAULT_POS.y))));
   return { left: pos?.right === false ? EDGE : Math.max(EDGE, view.w - size.w - EDGE), top: TOP_CLEAR + travel * y };
 }
 
@@ -162,7 +168,7 @@ function savedPos() {
     const p = JSON.parse(localStorage.getItem(POS_KEY) || "null");
     if (p && typeof p.y === "number") return { right: p.right !== false, y: p.y };
   } catch { /* private mode */ }
-  return DEFAULT_POS;
+  return null; // never moved: each shape rests at its own usual spot (placeWidget)
 }
 const viewNow = () => ({ w: globalThis.innerWidth, h: globalThis.innerHeight });
 
@@ -396,6 +402,7 @@ export function openRadio({ group }) {
     view: "main", searchQ: "", results: [], searchError: "", adding: null,
     shownId: undefined, dotsLit: -1, artFor: null,
     unmuteFor: null, unmuteAt: 0, hint: null,
+    leaveBack: enterLayer(() => setFloat(true)), // it opens full screen: Back shrinks it
   };
   requestAnimationFrame(() => root.classList.add("is-in"));
 
@@ -511,6 +518,9 @@ function setFloat(float) {
   if (float) rest(root);
   else { root.style.left = ""; root.style.top = ""; }
   keepAwake();
+  // full screen, the phone's Back button shrinks it to the small player (the music goes on)
+  R.leaveBack?.();
+  R.leaveBack = float ? null : enterLayer(() => setFloat(true));
 }
 
 /** Leaving by your own hand: while the music is still on, the invitation to tune in stays away. */
@@ -525,6 +535,7 @@ export function closeRadio() {
   if (!R) return;
   const r = R;
   R = null;
+  r.leaveBack?.();
   r.timers.forEach(clearInterval);
   document.removeEventListener("visibilitychange", onVisible);
   try { r.player?.destroy?.(); } catch { /* already gone */ }

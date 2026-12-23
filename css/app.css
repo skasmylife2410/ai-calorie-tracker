@@ -788,7 +788,8 @@
   overflow: hidden;
 }
 .sheet-panel.visible { transform: translateY(0); }
-.sheet-panel-body { flex: 1 1 auto; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+/* reaching the end of a sheet's list must not start scrolling the page behind it */
+.sheet-panel-body { flex: 1 1 auto; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
 
 .fullscreen-cover {
   position: fixed;
@@ -801,6 +802,11 @@
   flex-direction: column;
 }
 .fullscreen-cover.visible { transform: translateY(0); }
+/* short messages ("Undo", "Logged as Lunch", a streak note) wait behind the camera and the
+   other full-screen covers: they used to sit on top of the shutter row */
+body:has(.fullscreen-cover.visible) .undo-toast, body:has(.fullscreen-cover.visible) .meal-type-bar { opacity: 0; pointer-events: none; }
+/* a camera that has taken its picture doesn't slide away: it is simply gone */
+.fullscreen-cover.is-leaving-fast { transform: none; opacity: 0; pointer-events: none; transition: opacity 0.12s linear; }
 
 /* ---------------------------------------------------------------------------
    Add Food / Search / Saved / Describe
@@ -908,6 +914,18 @@
   background: #000;
 }
 .scan-topbar { padding-top: max(8px, env(safe-area-inset-top)); position: relative; z-index: 2; }
+/* The picture is taken: a blink, the view holds still and the controls step back. Opacity only,
+   so it stays smooth while the phone is busy saving the picture. */
+.scan-flash, .scan-working { position: absolute; inset: 0; pointer-events: none; opacity: 0; }
+.scan-flash { z-index: 3; background: #fff; }
+.scan-working { z-index: 3; display: grid; place-items: center; background: rgba(0, 0, 0, .45); transition: opacity .15s linear; }
+.scan-working .spinner { transform: scale(1.2); border-color: rgba(255, 255, 255, .25); border-top-color: #fff; }
+.scan-screen.has-flash .scan-flash { animation: scan-flash .28s ease-out both; }
+.scan-screen.is-working .scan-working { opacity: 1; }
+.scan-screen.is-taken .scan-topbar, .scan-screen.is-taken .scan-bottom-controls, .scan-screen.is-taken .scan-viewfinder-wrap,
+.scan-screen.is-taken .scan-barcode-hint, .scan-screen.is-taken .scan-manual-barcode { opacity: 0; pointer-events: none; transition: opacity .1s linear; }
+@keyframes scan-flash { from { opacity: .85; } to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .scan-screen.has-flash .scan-flash { animation: none; } }
 .scan-close-btn {
   width: 44px;
   height: 44px;

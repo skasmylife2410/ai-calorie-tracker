@@ -1,6 +1,8 @@
 // action-sheet.js — native iOS confirmationDialog stand-in, used for the failed-entry
 // Retry/Edit manually/Delete/Cancel dialog (SPEC-UI.md §5.4.3.B).
 
+import { enterLayer } from "../back.js";
+
 /**
  * @param {{title:string, message?:string, actions: Array<{label:string, destructive?:boolean, cancel?:boolean, onSelect?: () => void}>}} opts
  */
@@ -29,7 +31,10 @@ export function openActionSheet({ title, message, actions }) {
 
   document.body.appendChild(backdrop);
 
-  const close = () => backdrop.remove();
+  let leave = () => {};
+  const close = () => { leave(); backdrop.remove(); };
+  // the phone's Back button is the same as Cancel
+  leave = enterLayer(() => { close(); cancelAction?.onSelect?.(); });
 
   backdrop.addEventListener("click", (e) => {
     if (e.target === backdrop) {
