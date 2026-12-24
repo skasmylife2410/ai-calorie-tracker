@@ -15,11 +15,14 @@ import { openSheet, navBar, wireNavBar } from "./sheet.js";
 import { openActionSheet } from "./action-sheet.js";
 import * as sync from "../sync.js";
 
-// the apps that send a phone's health data to a link (same maker; they are not Boca0's)
+// The apps that send a phone's health data to a link (same maker; they are not Boca0's). On
+// Google Play the Android one costs money; its maker also gives it away, as an APK, on the
+// project's own page, so that free download comes first.
 const STORES = {
-  android: "https://play.google.com/store/apps/details?id=com.hcwebhook.app",
+  android: "https://github.com/mcnaveen/health-connect-webhook/releases/latest",
   ios: "https://apps.apple.com/app/health-webhook/id6763619597",
 };
+const PAID_ANDROID = "https://play.google.com/store/apps/details?id=com.hcwebhook.app";
 const STEPS = { android: 4, ios: 4 };
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -120,6 +123,7 @@ export function openWatchSheet() {
               ${Array.from({ length: STEPS[forPhone] }, (_, i) => `<li><span class="onb-install-n">${i + 1}</span><span class="onb-install-text">${t(`watch.${forPhone}${i + 1}`)}</span></li>`).join("")}
             </ol>
             <a class="wl-store" href="${STORES[forPhone]}" target="_blank" rel="noopener">${t(forPhone === "ios" ? "watch.getIos" : "watch.getAndroid")}</a>
+            ${forPhone === "android" ? `<a class="wl-store is-second" href="${PAID_ANDROID}" target="_blank" rel="noopener">${t("watch.getAndroidPaid")}</a>` : ""}
             <p class="onb-note">${t("watch.notOurs")}</p>
 
             <div class="wl-label">${t("watch.statusLabel")}</div>

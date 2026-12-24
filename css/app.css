@@ -3977,6 +3977,7 @@ button.rd-item { width: 100%; border-left: 0; border-right: 0; border-bottom: 0;
 .wl-copy:disabled { opacity: .45; }
 .wl-platform { margin-top: 10px; }
 .wl-store { display: inline-block; margin-top: 14px; font-size: 14.5px; font-weight: 600; color: var(--sc-primary-text); text-decoration: underline; text-underline-offset: 3px; }
+.wl-store.is-second { display: block; margin-top: 8px; font-size: 13px; font-weight: 500; color: var(--sc-secondary); }
 .wl-status { margin: 8px 0 0; font-size: 15px; font-weight: 600; color: var(--sc-primary-text); }
 .wl-actions { display: flex; gap: 10px; margin-top: 16px; }
 .ex-row-from { margin-left: 8px; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--sc-secondary); }
