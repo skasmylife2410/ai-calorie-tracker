@@ -33,10 +33,29 @@ const OLDEST_MS = 8 * 24 * 3600 * 1000; // a workout older than this is not take
 
 const fail = (errorType, message) => ({ ok: false, errorType, message });
 
+// Health Connect names a workout's type by number (ExerciseSessionRecord.EXERCISE_TYPE_*), and
+// that number is what arrives from Android: "56" is a run, "79" a walk.
+const HC_TYPES = {
+  0: "OTHER_WORKOUT", 2: "BADMINTON", 4: "BASEBALL", 5: "BASKETBALL", 8: "BIKING", 9: "BIKING_STATIONARY", 10: "BOOT_CAMP", 11: "BOXING",
+  13: "CALISTHENICS", 14: "CRICKET", 16: "DANCING", 25: "ELLIPTICAL", 26: "EXERCISE_CLASS", 27: "FENCING", 28: "FOOTBALL_AMERICAN",
+  29: "FOOTBALL_AUSTRALIAN", 31: "FRISBEE_DISC", 32: "GOLF", 33: "GUIDED_BREATHING", 34: "GYMNASTICS", 35: "HANDBALL",
+  36: "HIGH_INTENSITY_INTERVAL_TRAINING", 37: "HIKING", 38: "ICE_HOCKEY", 39: "ICE_SKATING", 44: "MARTIAL_ARTS", 46: "PADDLING",
+  47: "PARAGLIDING", 48: "PILATES", 50: "RACQUETBALL", 51: "ROCK_CLIMBING", 52: "ROLLER_HOCKEY", 53: "ROWING", 54: "ROWING_MACHINE",
+  55: "RUGBY", 56: "RUNNING", 57: "RUNNING_TREADMILL", 58: "SAILING", 59: "SCUBA_DIVING", 60: "SKATING", 61: "SKIING", 62: "SNOWBOARDING",
+  63: "SNOWSHOEING", 64: "SOCCER", 65: "SOFTBALL", 66: "SQUASH", 68: "STAIR_CLIMBING", 69: "STAIR_CLIMBING_MACHINE", 70: "STRENGTH_TRAINING",
+  71: "STRETCHING", 72: "SURFING", 73: "SWIMMING_OPEN_WATER", 74: "SWIMMING_POOL", 75: "TABLE_TENNIS", 76: "TENNIS", 78: "VOLLEYBALL",
+  79: "WALKING", 80: "WATER_POLO", 81: "WEIGHTLIFTING", 82: "WHEELCHAIR", 83: "YOGA",
+};
+/** A workout type as words: Health Connect's number becomes its name; anything else is kept as sent. */
+export const typeName = (type) => {
+  const s = String(type ?? "").trim();
+  return /^\d{1,3}$/.test(s) && HC_TYPES[Number(s)] ? HC_TYPES[Number(s)] : s;
+};
+
 /** Boca0's activity for a watch's workout type ("EXERCISE_TYPE_RUNNING_TREADMILL", "Traditional Strength Training", "Fútbol"…). */
 export function activityOf(type) {
   const s = String(type ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[_-]+/g, " ");
-  if (/soccer|futbol|football/.test(s)) return "soccer";
+  if (/soccer|futbol|football(?! (american|australian))/.test(s)) return "soccer";
   if (/swim|natacion|nadar/.test(s)) return "swim";
   if (/bik|cycl|cicl|spinning|bici/.test(s)) return "cycling";
   if (/run|jog|correr|trote|carrera/.test(s)) return "run";
@@ -110,7 +129,7 @@ export function parseWatch(body, now = Date.now()) {
     if (!Number.isFinite(minutes) || minutes < 1 || minutes > 24 * 60) continue;
     if (!Number.isFinite(end) || end <= start) end = start + minutes * 60000;
     const kcal = numberOf(w.kcal ?? w.calories ?? w.active_calories ?? w.activeKcal ?? w.energy ?? w.active_energy);
-    const type = String(w.type ?? w.name ?? w.activity ?? w.workout_type ?? "").slice(0, 80);
+    const type = typeName(String(w.type ?? w.name ?? w.activity ?? w.workout_type ?? "").slice(0, 80));
     workouts.push({
       type, start, end, minutes: Math.round(minutes),
       kcal: Number.isFinite(kcal) && kcal > 0 && kcal < 6000 ? Math.round(kcal) : null,
@@ -130,13 +149,17 @@ export function parseWatch(body, now = Date.now()) {
   return { workouts, buckets };
 }
 
-/** What a workout burned according to the active-calorie readings inside its time (a reading that only partly overlaps counts in proportion). */
+/**
+ * What a workout burned according to the active-calorie readings taken during it. Only readings
+ * that lie inside the workout count (a couple of minutes' slack at each end). A reading that
+ * spans more than the workout says nothing about it: Zepp writes one figure for the whole day,
+ * and a share of that by the clock gave a 35-minute run 7 kcal.
+ */
+const SLACK_MS = 2 * 60000;
 export function kcalInside(start, end, buckets) {
   let sum = 0;
   for (const [bs, be, kcal] of buckets) {
-    if (be <= bs) { if (bs >= start && bs <= end) sum += kcal; continue; }
-    const overlap = Math.min(end, be) - Math.max(start, bs);
-    if (overlap > 0) sum += kcal * (overlap / (be - bs));
+    if (bs >= start - SLACK_MS && be <= end + SLACK_MS) sum += kcal;
   }
   return Math.round(sum);
 }

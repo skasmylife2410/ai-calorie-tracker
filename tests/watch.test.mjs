@@ -51,7 +51,7 @@ globalThis.fetch = async (url, opts = {}) => {
   throw new Error(`mock: ${method}`);
 };
 
-const { activityOf, prettyType, numberOf, minutesOf, localDay, parseWatch, kcalInside, mergeBuckets, workoutId, watchIn, watchOp, watchKeyOf } = await import("../api/_watch.js");
+const { typeName, activityOf, prettyType, numberOf, minutesOf, localDay, parseWatch, kcalInside, mergeBuckets, workoutId, watchIn, watchOp, watchKeyOf } = await import("../api/_watch.js");
 const { default: syncHandler } = await import("../api/sync.js");
 const mockRes = () => ({ code: 200, body: null, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } });
 
@@ -68,6 +68,22 @@ test("a watch's workout type becomes one of Boca0's activities", () => {
   assert.equal(activityOf("EXERCISE_TYPE_HIGH_INTENSITY_INTERVAL_TRAINING"), "gym");
   assert.equal(activityOf("Yoga"), "other");
   assert.equal(activityOf(undefined), "other");
+  // Android sends Health Connect's number for the type (this is what Zepp's workouts arrived as)
+  assert.equal(typeName("56"), "RUNNING");
+  assert.equal(typeName("79"), "WALKING");
+  assert.equal(typeName(70), "STRENGTH_TRAINING");
+  assert.equal(typeName("999"), "999", "a number it doesn't know is kept as it came");
+  assert.equal(typeName("Outdoor Walk"), "Outdoor Walk");
+  assert.equal(activityOf(typeName("56")), "run");
+  assert.equal(activityOf(typeName("79")), "walk");
+  assert.equal(activityOf(typeName("8")), "cycling");
+  assert.equal(activityOf(typeName("64")), "soccer");
+  assert.equal(activityOf(typeName("74")), "swim");
+  assert.equal(activityOf(typeName("81")), "gym");
+  assert.equal(activityOf(typeName("37")), "walk", "a hike");
+  assert.equal(activityOf(typeName("28")), "other", "American football is not soccer");
+  assert.equal(prettyType(typeName("83")), "Yoga");
+  assert.equal(prettyType(typeName("0")), "");
   assert.equal(prettyType("EXERCISE_TYPE_STRENGTH_TRAINING"), "Strength training");
   assert.equal(prettyType("HKWorkoutActivityTypeYoga"), "Yoga");
   assert.equal(prettyType("EXERCISE_TYPE_OTHER_WORKOUT"), "", "a type that says nothing leaves the app's own word");
@@ -123,14 +139,40 @@ test("a delivery is read whichever app sent it, and junk is left out", () => {
   assert.deepEqual(parseWatch({ exercise: "x", active_calories: 5 }, NOW), { workouts: [], buckets: [] });
 });
 
-test("what a workout burned is the active-calorie readings inside its time", () => {
+test("what a workout burned is the active-calorie readings taken during it, never a share of a longer one", () => {
   const t = (hm) => Date.parse(`2026-12-24T${hm}:00Z`);
   const buckets = [[t("12:00"), t("12:20"), 100], [t("12:20"), t("12:40"), 120], [t("12:40"), t("13:00"), 60], [t("09:00"), t("09:20"), 500]];
   assert.equal(kcalInside(t("12:00"), t("12:40"), buckets), 220);
-  assert.equal(kcalInside(t("12:10"), t("12:50"), buckets), 50 + 120 + 30, "a reading that half overlaps counts half");
+  assert.equal(kcalInside(t("12:01"), t("12:39"), buckets), 220, "a couple of minutes' slack at each end");
+  assert.equal(kcalInside(t("12:10"), t("12:50"), buckets), 120, "readings that reach outside the workout are left out");
   assert.equal(kcalInside(t("15:00"), t("15:30"), buckets), 0);
+  // Zepp writes one figure for the whole day: it says nothing about a 35-minute run
+  const day = [[Date.parse("2026-12-24T08:00:00Z"), Date.parse("2026-12-24T23:00:00Z"), 173.6], [Date.parse("2026-12-23T08:00:00Z"), Date.parse("2026-12-24T08:00:00Z"), 186]];
+  assert.equal(kcalInside(Date.parse("2026-12-24T14:46:00Z"), Date.parse("2026-12-24T15:21:00Z"), day), 0);
   const kept = mergeBuckets([[t("12:00"), t("12:20"), 100], [1, 2, 9]], [[t("12:00"), t("12:20"), 100], [t("12:20"), t("12:40"), 120]], NOW);
   assert.deepEqual(kept, [[t("12:20"), t("12:40"), 120], [t("12:00"), t("12:20"), 100]], "no repeats, nothing older than two days, newest first");
+});
+
+test("what Zepp really sends: numbered types and one calorie figure for the day", async () => {
+  reset();
+  const { key } = await watchOp("watchLink", "aelson");
+  const now = Date.now();
+  const iso = (ms) => new Date(ms).toISOString();
+  const run = now - 8 * 3600 * 1000;
+  const out = await quiet(() => watchIn(key, {
+    timestamp: iso(now), app_version: "1.9.40", timezone: "UTC",
+    steps: [{ count: 9000, start_time: iso(now - 15 * 3600 * 1000), end_time: iso(now) }],
+    active_calories: [{ calories: 173.6, start_time: iso(now - 15 * 3600 * 1000), end_time: iso(now) }],
+    total_calories: [{ calories: 1900, start_time: iso(now - 15 * 3600 * 1000), end_time: iso(now) }],
+    exercise: [{ type: "56", start_time: iso(run), end_time: iso(run + 35 * 60000), duration_seconds: 2111, metadata: { id: "a271" } }],
+  }));
+  assert.deepEqual(out.body, { ok: true, workouts: 1, added: 1, updated: 0 });
+  const d = DB.snapcal_exercise[0].data;
+  assert.equal(d.activity, "run", "56 is a run");
+  assert.equal(d.minutes, 35);
+  assert.equal(d.caloriesBurned, 0, "the day's figure is not shared out by the clock: the phone estimates the run");
+  assert.equal(d.kcalEntered, false);
+  assert.equal(d.watch.type, "RUNNING");
 });
 
 test("each person has one private link; changing it stops the old one", async () => {
