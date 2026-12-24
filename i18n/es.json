@@ -1975,6 +1975,14 @@
     "undock": "Sacar como flotante",
     "docked": "La radio quedó en Inicio",
     "see": "Ver",
-    "vizNext": "Cambiar visualizador"
+    "vizNext": "Cambiar visualizador",
+    "pocket": {
+      "lock": "Bloquear pantalla",
+      "unlock": "Desbloquear",
+      "title": "En iPhone, bloquear el teléfono detiene la música",
+      "how": "Usa Bloquear pantalla aquí en vez del botón lateral: la pantalla queda en negro, no responde a toques y la música sigue. Para llevarlo en el bolsillo, activa además Acceso guiado (Ajustes › Accesibilidad).",
+      "locked": "Pantalla bloqueada. La música sigue.",
+      "slide": "Desliza para desbloquear"
+    }
   }
 }

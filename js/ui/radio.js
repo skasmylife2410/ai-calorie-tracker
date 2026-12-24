@@ -14,10 +14,12 @@
 // itself: full screen, or shrunk to a floating player, so the music carries on while you log a
 // meal or look at Us (shrunk, it steps away in silence and returns with the music). The YouTube
 // player never moves in the page (moving an iframe restarts it); only CSS and its position do.
-// Outside Boca0 (phone locked, another app) phones stop a YouTube player: only Spotify carries on.
+// An iPhone stops a YouTube player the moment it is locked or another app is in front (an Android
+// phone carries on); there only Spotify plays on. So on an iPhone the radio has a lock of its own
+// (setPocket): the screen goes black and deaf to touches, the video still shows, the music goes on.
 
 import { apiFetch } from "../net.js";
-import { enterLayer } from "../back.js";
+import { enterLayer, isAppleTouch } from "../back.js";
 import { t } from "../i18n.js";
 import { icon } from "./icons.js";
 
@@ -39,6 +41,12 @@ const YT_SWITCH = "https://accounts.google.com/AccountChooser?service=youtube&co
 const YT_SIGN_OUT = "https://www.youtube.com/logout";
 const adsSeen = () => { try { return localStorage.getItem(ADS_SEEN_KEY) === "1"; } catch { return true; } };
 const rememberAdsSeen = () => { try { localStorage.setItem(ADS_SEEN_KEY, "1"); } catch { /* private mode */ } };
+
+// The radio's own lock, for the phones whose real lock stops the music (see setPocket).
+const POCKET_SEEN_KEY = "snapcal.radioPocketSeen";
+const pocketSeen = () => { try { return localStorage.getItem(POCKET_SEEN_KEY) === "1"; } catch { return true; } };
+const rememberPocketSeen = () => { try { localStorage.setItem(POCKET_SEEN_KEY, "1"); } catch { /* private mode */ } };
+const UNLOCK_AT = 0.85; // how far along its track the knob has to be let go to unlock
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -92,6 +100,21 @@ export function advance(state, now) {
 }
 
 /** Looks like a YouTube link or video id (so it's added straight away, not searched for). */
+/**
+ * Whether the radio offers its own lock: only where the phone's lock would stop the music
+ * (an iPhone or iPad playing YouTube), and only while a song is on.
+ */
+export function pocketOffered({ apple, source, song }) {
+  return Boolean(apple) && source === "youtube" && Boolean(song);
+}
+
+/** Sliding the unlock knob `dx` px along a track `max` px long: where it sits, and whether letting go there unlocks. */
+export function unlockStep(dx, max) {
+  const reach = Math.max(0, Number(max) || 0);
+  const x = Math.max(0, Math.min(reach, Number(dx) || 0));
+  return { x, open: reach > 0 && x >= reach * UNLOCK_AT };
+}
+
 export const looksLikeLink = (s) => /youtu\.?be|^[A-Za-z0-9_-]{11}$/.test(String(s).trim());
 
 /** The picture YouTube keeps for a video: the song's cover in the queue, the results and the card. */
@@ -648,6 +671,7 @@ export function openRadio({ group }) {
     <div class="rd-top">
       <button type="button" class="rd-icon" data-rd-mini aria-label="${t("radio.minimize")}">${icon("chevronDown", { size: 20 })}</button>
       <div class="rd-top-text"><b>${t("radio.title")}</b><span>${esc(group.name ?? "")}</span></div>
+      <button type="button" class="rd-icon" data-rd-pocket-on data-rd-pocket-btn aria-label="${t("radio.pocket.lock")}" hidden>${icon("lock", { size: 18 })}</button>
       <button type="button" class="rd-leave" data-rd-leave>${t("radio.leave")}</button>
     </div>
     <div class="rd-stage">
@@ -682,6 +706,14 @@ export function openRadio({ group }) {
           <button type="button" class="rd-service" data-rd-source="youtube"><b>YouTube</b><small>${t("radio.forEveryone")}</small></button>
           <button type="button" class="rd-service" data-rd-source="spotify"><b>Spotify</b><small>${t("radio.withPremium")}</small></button>
         </div>
+        <div class="rd-note rd-pocket-note" data-rd-pocket-note hidden>
+          <b class="rd-note-title">${t("radio.pocket.title")}</b>
+          ${t("radio.pocket.how")}
+          <span class="rd-note-actions">
+            <button type="button" class="rd-pocket-go" data-rd-pocket-on>${t("radio.pocket.lock")}</button>
+            <button type="button" class="rd-later" data-rd-pocket-close>${t("radio.ads.later")}</button>
+          </span>
+        </div>
         <div class="rd-note" data-rd-note hidden></div>
         <div class="rd-queue-head"><span>${t("radio.upNext")}</span><b data-rd-queue-n></b></div>
         <div class="rd-queue" data-rd-queue></div>
@@ -700,7 +732,14 @@ export function openRadio({ group }) {
         <button type="submit" class="rd-add-btn" data-rd-add-btn>${t("radio.add")}</button>
       </div>
       <div class="rd-add-msg" data-rd-add-msg role="status"></div>
-    </form>`;
+    </form>
+    <div class="rd-pocket" data-rd-pocket hidden>
+      <p class="rd-pocket-say">${t("radio.pocket.locked")}</p>
+      <div class="rd-unlock" data-rd-unlock>
+        <span class="rd-unlock-word" aria-hidden="true">${t("radio.pocket.slide")}</span>
+        <button type="button" class="rd-unlock-knob" data-rd-unlock-knob aria-label="${t("radio.pocket.unlock")}">${icon("lock", { size: 20 })}</button>
+      </div>
+    </div>`;
   document.body.appendChild(root);
   R = {
     group, root, source: savedSource(), skew: 0,
@@ -714,6 +753,8 @@ export function openRadio({ group }) {
     quietSince: null, // when the music ran out (no song on, none waiting)
     expecting: null,  // the player change we just asked for ({ state, until }): that one is ours, not the person's
     hiddenAt: 0,      // when the app last went to the background
+    pocket: false,    // locked from inside (setPocket)
+    slideHome: null,
     pauseCheck: null,
     leaveBack: enterLayer(() => setFloat(true)), // it opens full screen: Back shrinks it
   };
@@ -729,7 +770,7 @@ export function openRadio({ group }) {
   import("./radio-viz.js").then((m) => {
     if (R?.root !== root) return;
     R.viz = m.startViz($("[data-rd-viz]"), {
-      active: () => R?.root === root && root.classList.contains("is-full") && document.visibilityState === "visible",
+      active: () => R?.root === root && root.classList.contains("is-full") && !root.classList.contains("is-pocket") && document.visibilityState === "visible",
       playing: () => Boolean(R?.state.current) && !R.state.current.pausedAt,
     });
   }).catch(() => { /* the radio plays without it */ });
@@ -742,6 +783,10 @@ export function openRadio({ group }) {
     if (R.state.current.pausedAt) shareResume(R); else sharePause(R);
   }));
   $("[data-rd-dock]").addEventListener("click", (e) => { e.stopPropagation(); setDocked(!prefDocked(), { tell: !prefDocked() }); });
+  // the radio's own lock: on from its button (top bar, or the note that explains it), off by sliding
+  root.querySelectorAll("[data-rd-pocket-on]").forEach((b) => b.addEventListener("click", () => setPocket(true)));
+  $("[data-rd-pocket-close]").addEventListener("click", () => { rememberPocketSeen(); draw(); });
+  wireUnlock($("[data-rd-unlock]"), $("[data-rd-unlock-knob]"));
   $("[data-rd-skip]").addEventListener("click", async (e) => {
     e.stopPropagation();
     const id = R?.state.current?.id;
@@ -832,22 +877,32 @@ function reloadPlayer() {
   playYouTube();
 }
 
-/** The screen stays on while the radio is full screen: a locked phone stops YouTube's player. */
+/**
+ * The screen stays on while a song is on and the radio is full screen: an iPhone that locks
+ * stops YouTube's player. In silence there is nothing to keep alive, so the phone may sleep
+ * (a phone left locked from inside, in a pocket, doesn't stay lit after the music ends).
+ */
 async function keepAwake() {
   if (!R) return;
-  const want = R.root.classList.contains("is-full") && R.source === "youtube";
+  const r = R;
+  const want = r.root.classList.contains("is-full") && r.source === "youtube" && Boolean(r.state.current);
   try {
-    if (want && !R.wake && navigator.wakeLock) {
-      R.wake = await navigator.wakeLock.request("screen");
-      R.wake.addEventListener?.("release", () => { if (R) R.wake = null; });
-    } else if (!want && R.wake) { R.wake.release(); R.wake = null; }
-  } catch { /* not allowed right now (battery saver): the radio still plays */ }
+    if (want && !r.wake && !r.waking && navigator.wakeLock) {
+      r.waking = true; // asked on every redraw: one request at a time
+      const lock = await navigator.wakeLock.request("screen");
+      r.waking = false;
+      if (R !== r) { lock.release(); return; } // the radio was closed meanwhile
+      r.wake = lock;
+      lock.addEventListener?.("release", () => { if (r.wake === lock) r.wake = null; });
+    } else if (!want && r.wake) { r.wake.release(); r.wake = null; }
+  } catch { r.waking = false; /* not allowed right now (battery saver): the radio still plays */ }
 }
 
 /** Shrinks the radio to its floating player, or opens it full screen again. */
 function setFloat(float) {
   if (!R) return;
   const root = R.root;
+  if (float) setPocket(false);
   root.classList.toggle("is-float", float);
   root.classList.toggle("is-full", !float);
   if (float) rest(root);
@@ -858,6 +913,65 @@ function setFloat(float) {
   R.leaveBack = float ? null : enterLayer(() => setFloat(true));
   settleQuiet(); // shrunk in silence, there is nothing to show
   placePlayer(); // put away, it goes to Home's slot; opened, it leaves it
+}
+
+/**
+ * The radio's own lock, for an iPhone: there the phone's lock (and leaving the app) stops
+ * YouTube's player, so the side button can't be used to put the phone away with music on.
+ * Locked from inside, the screen is black and takes no touches except the slide that unlocks
+ * it; the video goes on showing (a song may only play while its video shows) and so does the
+ * song's name. The screen stays lit: that is what keeps the music alive.
+ */
+function setPocket(on) {
+  if (!R) return;
+  const root = R.root;
+  const lock = Boolean(on) && root.classList.contains("is-full")
+    && pocketOffered({ apple: isAppleTouch(), source: R.source, song: R.state.current });
+  if (lock === R.pocket) return;
+  R.pocket = lock;
+  root.classList.toggle("is-pocket", lock);
+  root.querySelector("[data-rd-pocket]").hidden = !lock;
+  R.slideHome?.();
+  if (lock) {
+    rememberPocketSeen(); // found: the note that points at it has done its job
+    if (R.view === "search") closeSearch();
+    try { document.activeElement?.blur?.(); } catch { /* nothing held the keyboard */ }
+    root.querySelector("[data-rd-unlock-knob]").focus({ preventScroll: true });
+  }
+  draw();
+}
+
+/** Slide to unlock: a drag along the track is what a pocket doesn't do by accident. */
+function wireUnlock(track, knob) {
+  let drag = null;
+  const reach = () => Math.max(0, track.clientWidth - knob.offsetWidth - 8);
+  const slide = (x) => {
+    knob.style.transform = x ? `translateX(${x}px)` : "";
+    track.style.setProperty("--p", reach() ? String(x / reach()) : "0");
+  };
+  if (R) R.slideHome = () => { drag = null; track.classList.remove("is-held"); slide(0); };
+  knob.addEventListener("pointerdown", (e) => {
+    if (drag) return;
+    drag = { id: e.pointerId, x0: e.clientX };
+    try { knob.setPointerCapture(e.pointerId); } catch { /* the drag still works while the finger stays on it */ }
+    track.classList.add("is-held");
+    e.preventDefault();
+  });
+  knob.addEventListener("pointermove", (e) => {
+    if (drag?.id === e.pointerId) slide(unlockStep(e.clientX - drag.x0, reach()).x);
+  });
+  const drop = (e, cancelled) => {
+    if (drag?.id !== e.pointerId) return;
+    const step = unlockStep(e.clientX - drag.x0, reach());
+    drag = null;
+    track.classList.remove("is-held");
+    slide(0);
+    if (!cancelled && step.open) setPocket(false);
+  };
+  knob.addEventListener("pointerup", (e) => drop(e, false));
+  knob.addEventListener("pointercancel", (e) => drop(e, true));
+  // a keyboard or a screen reader presses it (a click that no finger made); a stray tap does nothing
+  knob.addEventListener("click", (e) => { if (e.detail === 0) setPocket(false); });
 }
 
 /** Leaving by your own hand: while the music is still on, the invitation to tune in stays away. */
@@ -1103,6 +1217,7 @@ function checkSound(r, now) {
   } else if (step === "hint" && r.hint !== "sound") {
     r.hint = "sound";
     message(t("radio.tapSound"));
+    if (R === r) setPocket(false); // the tap it asks for has to reach the video
   } else if (step === "ok" && r.hint === "sound") {
     r.hint = null;
     message("");
@@ -1477,6 +1592,12 @@ function draw() {
       </button>`;
     }).join(""));
   if (!cur) message("");
+  // the radio's own lock: offered on an iPhone while a YouTube song is on; its note until it's been used
+  const lockable = pocketOffered({ apple: isAppleTouch(), source: R.source, song: cur });
+  if (R.pocket && !lockable) { setPocket(false); return; } // the music ran out: nothing to stay locked for
+  $("[data-rd-pocket-btn]").hidden = !lockable;
+  $("[data-rd-pocket-note]").hidden = !lockable || pocketSeen();
+  keepAwake();
   syncAddButton();
   drawNote();
   drawClock();

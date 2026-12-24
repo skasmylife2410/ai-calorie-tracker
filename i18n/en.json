@@ -1975,6 +1975,14 @@
     "undock": "Float it",
     "docked": "The radio is on Home now",
     "see": "Show",
-    "vizNext": "Change visualiser"
+    "vizNext": "Change visualiser",
+    "pocket": {
+      "lock": "Lock screen",
+      "unlock": "Unlock",
+      "title": "On iPhone, locking the phone stops the music",
+      "how": "Use Lock screen here instead of the side button: the screen goes black, ignores touches and the music keeps playing. To carry it in a pocket, also turn on Guided Access (Settings › Accessibility).",
+      "locked": "Screen locked. The music keeps playing.",
+      "slide": "Slide to unlock"
+    }
   }
 }

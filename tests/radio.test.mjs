@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 const { stationAt, youtubeId, isoSeconds, decodeEntities, MAX_TRACK_S } = await import("../api/_radio.js");
 const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
-const { clock, offsetAt, advance, looksLikeLink, thumbOf, dotsOn, initialOf, songOf, placeWidget, placeCard, snapWidget, widgetShows, quietStep, eqLevels, DOT, CARD, QUIET_GRACE_MS, QUIET_LEAVE_MS, soundStep, radioPlace, pauseIsTheirs, queueChoices } = await import("../js/ui/radio.js");
+const { clock, offsetAt, advance, looksLikeLink, thumbOf, dotsOn, initialOf, songOf, placeWidget, placeCard, snapWidget, widgetShows, quietStep, eqLevels, DOT, CARD, QUIET_GRACE_MS, QUIET_LEAVE_MS, soundStep, radioPlace, pauseIsTheirs, queueChoices, pocketOffered, unlockStep } = await import("../js/ui/radio.js");
 const { searchText, pickMatch } = await import("../js/ui/radio-spotify.js");
 
 const T0 = Date.parse("2026-12-19T15:00:00Z");
@@ -273,4 +273,35 @@ test("with music on, the radio floats until it is put away; then it is a strip i
   assert.equal(radioPlace({ ...base, closedIn: "on" }), "dock", "stopped listening: it waits in Home for this music");
   assert.equal(radioPlace({ ...base, tunedIn: true, docked: true }), "none", "listening: the radio itself is on screen");
   assert.equal(radioPlace({ ...base, on: false, docked: true }), "none", "silence: nothing, anywhere");
+});
+
+test("the radio's own lock is offered only where the phone's lock would stop the music", () => {
+  const song = { id: "a" };
+  assert.equal(pocketOffered({ apple: true, source: "youtube", song }), true, "an iPhone playing YouTube");
+  assert.equal(pocketOffered({ apple: false, source: "youtube", song }), false, "an Android phone carries on when locked");
+  assert.equal(pocketOffered({ apple: true, source: "spotify", song }), false, "Spotify plays in its own app, locked or not");
+  assert.equal(pocketOffered({ apple: true, source: "youtube", song: null }), false, "in silence there is nothing to keep playing");
+});
+
+test("slide to unlock: only letting go near the end of the track unlocks", () => {
+  assert.deepEqual(unlockStep(0, 200), { x: 0, open: false });
+  assert.deepEqual(unlockStep(100, 200), { x: 100, open: false }, "half way: it springs back");
+  assert.deepEqual(unlockStep(169, 200), { x: 169, open: false });
+  assert.deepEqual(unlockStep(170, 200), { x: 170, open: true });
+  assert.deepEqual(unlockStep(900, 200), { x: 200, open: true }, "it stops at the end of its track");
+  assert.deepEqual(unlockStep(-40, 200), { x: 0, open: false }, "it doesn't slide backwards");
+  assert.deepEqual(unlockStep(50, 0), { x: 0, open: false }, "a track with no length never unlocks by itself");
+  assert.deepEqual(unlockStep(NaN, 200), { x: 0, open: false });
+});
+
+test("the lock keeps the video in view and takes no touches meant for it", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const css = await readFile(new URL("../css/app.css", import.meta.url), "utf8");
+  const js = await readFile(new URL("../js/ui/radio.js", import.meta.url), "utf8");
+  const hidden = css.match(/^(\.rd\.is-pocket [^\n{]*)\{ visibility: hidden; \}$/m)?.[1] ?? "";
+  assert.ok(hidden.includes(".rd.is-pocket .rd-top") && hidden.includes(".rd.is-pocket .rd-body"), "the controls are hidden while locked");
+  assert.ok(!hidden.includes("rd-screen") && !hidden.includes("rd-stage"), "the video itself is never hidden: a song may only play while it shows");
+  assert.match(css, /\.rd\.is-pocket \.rd-screen \{ pointer-events: none;/, "touches don't reach the player while locked");
+  assert.match(js, /if \(float\) setPocket\(false\);/, "shrinking the radio unlocks it");
+  assert.match(js, /if \(R\.pocket && !lockable\) \{ setPocket\(false\); return; \}/, "it unlocks by itself when the music runs out");
 });
