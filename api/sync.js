@@ -8,6 +8,9 @@
 //           If SUPABASE_URL / a key (SUPABASE_SERVICE_ROLE_KEY preferred, SUPABASE_ANON_KEY fallback) are unset -> { errorType: "unconfigured" }
 //           (client treats this as "sync off" and goes silent — see js/sync.js).
 //
+//           POST ?watch=<key> { exercise | workouts, ... }   a watch's app delivering workouts (api/_watch.js)
+//           POST { op: "watchLink" | "watchReset" }          the signed-in person's own watch link
+//
 // Tables (supabase/0001_snapcal_schema.sql): snapcal_food_entries, snapcal_water, snapcal_profile.
 // Resolution: last-write-wins on updated_at, implemented via PostgREST upsert with
 // Prefer: resolution=merge-duplicates (server-side "latest row wins" is actually decided by the
@@ -16,6 +19,7 @@
 // has already determined are newer than what it last pulled).
 
 import { requireUser } from "./_auth.js";
+import { watchKeyOf, watchIn, watchOp } from "./_watch.js";
 
 const ID_RE = /^[0-9a-zA-Z-]{1,64}$/;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -172,6 +176,24 @@ async function foreignIds(ids, owner, table = "snapcal_food_entries") {
 }
 
 export default async function handler(req, res) {
+  // A watch's app delivering workouts carries the person's private key (in the link, or an
+  // x-api-key header), not a session: the app itself never sends either of those.
+  const watchKey = watchKeyOf(req);
+  if (watchKey) {
+    if (req.method !== "POST") { res.status(405).json({ ok: false, message: "This link is for the app that sends your watch's workouts. Paste it there." }); return; }
+    if (!supabaseConfigured()) { res.status(503).json({ ok: false, message: "Not set up." }); return; }
+    const delivery = parseRequestBody(req);
+    try {
+      const out = await watchIn(watchKey, delivery);
+      res.status(out.status).json(out.body);
+    } catch (err) {
+      // not a 2xx: the phone's app keeps the delivery and sends it again
+      console.error(`watch: delivery failed: ${err?.message ?? err}`);
+      res.status(500).json({ ok: false, message: "Couldn't save that. It will be tried again." });
+    }
+    return;
+  }
+
   const owner = await requireUser(req, res);
   if (!owner) return;
 
@@ -186,6 +208,15 @@ export default async function handler(req, res) {
   }
 
   const body = parseRequestBody(req);
+
+  if (body.op === "watchLink" || body.op === "watchReset") {
+    try {
+      res.status(200).json(await watchOp(body.op, owner));
+    } catch (err) {
+      res.status(200).json({ errorType: "other", message: err?.message ?? String(err) });
+    }
+    return;
+  }
 
   if (body.op === "push") {
     // Only well-formed rows are accepted, and only so many per push: ids are the app's own

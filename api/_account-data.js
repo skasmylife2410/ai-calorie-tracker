@@ -11,6 +11,7 @@ const OWNED = [
   ["snapcal_food_entries", "owner"],
   ["snapcal_water", "owner"],
   ["snapcal_exercise", "owner"],
+  ["snapcal_watch", "owner"],          // their watch link (the workouts it brought are in snapcal_exercise)
   ["snapcal_weight", "owner"],
   ["snapcal_favorites", "owner"],
   ["snapcal_recaps", "owner"],

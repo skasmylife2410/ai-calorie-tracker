@@ -3969,6 +3969,18 @@ button.rd-item { width: 100%; border-left: 0; border-right: 0; border-bottom: 0;
 @media (max-height: 700px) { .rd-pocket { gap: 10px; padding-bottom: calc(max(12px, env(safe-area-inset-bottom)) + 12px); } }
 @media (max-height: 600px) { .rd-pocket-say { display: none; } }
 
+/* "Your watch" (js/ui/watch-link.js): the private link, the steps, and when something last arrived */
+.wl-label { margin-top: 22px; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--sc-secondary); }
+.wl-link { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 10px 10px 10px 14px; border-radius: 14px; background: var(--sc-card, #fff); box-shadow: inset 0 0 0 1px var(--sc-separator, rgba(0,0,0,.12)); }
+.wl-url { flex: 1; min-width: 0; font-size: 12.5px; line-height: 1.4; color: var(--sc-primary-text); overflow-wrap: anywhere; -webkit-user-select: all; user-select: all; }
+.wl-copy { flex: none; height: 36px; padding: 0 14px; border: 0; border-radius: 18px; background: none; box-shadow: inset 0 0 0 1.5px var(--sc-primary-text); font: inherit; font-size: 13.5px; font-weight: 600; color: var(--sc-primary-text); }
+.wl-copy:disabled { opacity: .45; }
+.wl-platform { margin-top: 10px; }
+.wl-store { display: inline-block; margin-top: 14px; font-size: 14.5px; font-weight: 600; color: var(--sc-primary-text); text-decoration: underline; text-underline-offset: 3px; }
+.wl-status { margin: 8px 0 0; font-size: 15px; font-weight: 600; color: var(--sc-primary-text); }
+.wl-actions { display: flex; gap: 10px; margin-top: 16px; }
+.ex-row-from { margin-left: 8px; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--sc-secondary); }
+
 /* neither covers a sheet (they're under it) or a full-screen camera or live */
 body:has(.fullscreen-cover.visible) .rd.is-float, body:has(.fullscreen-cover.visible) .rdw { opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) {

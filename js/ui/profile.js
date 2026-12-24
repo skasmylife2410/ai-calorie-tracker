@@ -4,6 +4,7 @@ import { DIETS, cleanDiets, toggleDiet } from "../diets.js";
 import { enterLayer } from "../back.js";
 import { isStandalone } from "../install.js";
 import { openInstallSheet } from "./install-guide.js";
+import { watchSectionHtml, wireWatchSection } from "./watch-link.js";
 import * as store from "../store.js";
 import { renderPushSettings } from "./push-ui.js";
 import * as sync from "../sync.js";
@@ -77,6 +78,7 @@ export function render(container) {
       <div class="ios-section" id="diag-section"></div>
       ${inviteSectionHtml()}
       ${accuracySectionHtml(profile)}
+      ${watchSectionHtml()}
       ${scanQualityHtml(profile)}
       ${doodlePickHtml()}
       <div class="ios-section" id="push-section"></div>
@@ -100,6 +102,7 @@ export function render(container) {
   wireDailyGoalsSection(container, profile, goals);
   wireCalculatorSection(container, goals);
   wireSyncSection(container);
+  wireWatchSection(container);
   wireLanguage(container);
   wireAppearance(container);
   renderPushSettings(container.querySelector("#push-section"));

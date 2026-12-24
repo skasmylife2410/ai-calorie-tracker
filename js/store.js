@@ -1627,7 +1627,14 @@ export function applyRemoteExercise(data, remoteUpdatedAt) {
   const list = allExerciseRaw();
   const idx = list.findIndex((e) => e.id === data.id);
   if (idx !== -1 && (list[idx].updatedAt ?? 0) >= stamp) return; // local is newer — keep it
-  const row = { ...data, updatedAt: stamp };
+  let row = { ...data, updatedAt: stamp };
+  // A workout a watch sent without saying what it burned (api/_watch.js): estimated here, the
+  // way exercise logged by hand is. The fresh updatedAt sends the number back to the server, so
+  // the group's page shows it too.
+  if (row.source === "watch" && !(row.caloriesBurned > 0) && row.minutes > 0) {
+    const kcal = estimateCaloriesBurned({ activity: row.activity, minutes: row.minutes, intensity: row.intensity, ...bodyOf(getProfile()) });
+    if (kcal > 0) row = { ...row, caloriesBurned: kcal, kcalEntered: false, updatedAt: Math.max(Date.now(), stamp + 1) };
+  }
   if (idx === -1) list.push(row); else list[idx] = row;
   saveExercise(list);
 }
