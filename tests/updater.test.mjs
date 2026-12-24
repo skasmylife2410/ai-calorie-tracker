@@ -43,6 +43,13 @@ test("reloading waits for a moment that loses nothing", () => {
   assert.equal(safeToReload(fakeDoc({ focused: { tagName: "BUTTON" } })), true);
 });
 
+test("an update never cuts off a live or the radio, not even with the app in the background", () => {
+  assert.equal(safeToReload(fakeDoc({ open: ".lv-cover" })), false, "watching a live, or live yourself");
+  assert.equal(safeToReload(fakeDoc({ hidden: true, open: ".lv-cover" })), false, "a live with the phone put away");
+  assert.equal(safeToReload(fakeDoc({ open: ".rd" })), false, "the radio is on (full screen or shrunk)");
+  assert.equal(safeToReload(fakeDoc({ hidden: true, open: ".rd" })), false, "the radio playing with the phone locked");
+});
+
 test("never reloads while a share is handing a file to another app, even in the background", async () => {
   const { safeToReload } = await import("../js/updater.js");
   const hiddenDoc = { visibilityState: "hidden", querySelector: () => null, querySelectorAll: () => [], activeElement: null };

@@ -28,7 +28,8 @@ const FEED_REFRESH_MS = 15000; // new streams join the feed while you're in it
 const TICK_MS = 1000;           // the live clock
 const ANSWER_WAIT_MS = 25000;
 const CARD_REFRESH_MS = 20000;
-const ICE_WAIT_MS = 3000;
+const ICE_WAIT_MS = 3000;        // the longest either phone gathers its addresses before sending them
+const PICTURE_WAIT_MS = 12000;   // answered but no picture after this long: it starts over, once
 // each viewer gets their own copy of the video from the phone that's live, so each copy is kept
 // light: ten viewers at this rate is about 5 Mbps of upload, which a phone on 4G can manage
 const VIDEO_KBPS = 600;
@@ -67,15 +68,63 @@ export function elapsed(startedAt, now = Date.now()) {
 /** Watchers as the dot-matrix counter shows them: two digits. */
 export const twoDigits = (n) => String(Math.max(0, Math.min(99, Number(n) || 0))).padStart(2, "0");
 
-// Waits until the connection has gathered its addresses, so one offer/answer carries everything
-// (no trickling back and forth through the server). Gives up waiting after a few seconds.
-function iceDone(pc) {
+// One offer and one answer carry every address (no trickling back and forth through the server),
+// so each side gathers its addresses before it sends. It used to wait for the whole gathering,
+// which never finishes while a relay server doesn't answer: three seconds lost on each phone.
+// Now it sends as soon as it has what a connection needs (enoughIce).
+const RELAY_GRACE_MS = 900;  // a relay is set up: this long after the first public address for its address to come
+const DIRECT_GRACE_MS = 250; // no relay: a moment for the phone's other addresses
+const HOST_ONLY_MS = 1500;   // no public address at all (the lookup is slow or blocked): the local ones go alone
+
+/** Whether the addresses gathered so far are worth sending. Times in ms; null: none of that kind yet. */
+export function enoughIce({ complete = false, relay = false, relayExpected = false, sinceSrflx = null, sinceHost = null, elapsed = 0 } = {}) {
+  if (complete || relay || elapsed >= ICE_WAIT_MS) return true;
+  if (sinceSrflx !== null) return sinceSrflx >= (relayExpected ? RELAY_GRACE_MS : DIRECT_GRACE_MS);
+  if (sinceHost !== null) return sinceHost >= HOST_ONLY_MS;
+  return false;
+}
+/** Whether a relay (TURN) is among the servers the phones were given. */
+export const hasRelay = (servers) => (servers ?? []).some((x) => [].concat(x?.urls ?? []).some((u) => /^turns?:/i.test(String(u))));
+
+function iceDone(pc, { relayExpected = false } = {}) {
   if (pc.iceGatheringState === "complete") return Promise.resolve();
   return new Promise((resolve) => {
-    const done = () => { if (pc.iceGatheringState === "complete") { pc.removeEventListener("icegatheringstatechange", done); resolve(); } };
-    pc.addEventListener("icegatheringstatechange", done);
-    setTimeout(resolve, ICE_WAIT_MS);
+    const t0 = Date.now();
+    let srflxAt = null, hostAt = null, relay = false, timer = null;
+    const finish = () => {
+      clearInterval(timer);
+      pc.removeEventListener("icecandidate", onCandidate);
+      pc.removeEventListener("icegatheringstatechange", check);
+      resolve();
+    };
+    const check = () => {
+      const now = Date.now();
+      if (enoughIce({ complete: pc.iceGatheringState === "complete", relay, relayExpected, sinceSrflx: srflxAt === null ? null : now - srflxAt, sinceHost: hostAt === null ? null : now - hostAt, elapsed: now - t0 })) finish();
+    };
+    const onCandidate = (e) => {
+      if (!e.candidate) { finish(); return; } // that was the last one
+      const type = e.candidate.type || (/ typ (\w+)/.exec(e.candidate.candidate ?? "")?.[1] ?? "");
+      if (type === "relay") relay = true;
+      else if (type === "srflx" || type === "prflx") { if (srflxAt === null) srflxAt = Date.now(); }
+      else if (type === "host") { if (hostAt === null) hostAt = Date.now(); }
+      check();
+    };
+    pc.addEventListener("icecandidate", onCandidate);
+    pc.addEventListener("icegatheringstatechange", check);
+    timer = setInterval(check, 100);
   });
+}
+
+/** Which kind of path the two phones ended up on ("host/host", "srflx/relay"…), for the report. */
+async function pairOf(pc) {
+  try {
+    const stats = await pc.getStats();
+    let pair = null;
+    stats.forEach((r) => { if (r.type === "transport" && r.selectedCandidatePairId) pair = stats.get(r.selectedCandidatePairId) ?? pair; });
+    if (!pair) stats.forEach((r) => { if (r.type === "candidate-pair" && (r.selected || (r.nominated && r.state === "succeeded"))) pair = r; });
+    if (!pair) return "none";
+    return `${stats.get(pair.localCandidateId)?.candidateType ?? "x"}/${stats.get(pair.remoteCandidateId)?.candidateType ?? "x"}`;
+  } catch { return "unknown"; }
 }
 
 // Video only. The microphone is asked for only when it's turned on: opening it at all makes
@@ -84,16 +133,34 @@ function iceDone(pc) {
 // read small sizes as landscape, so ask for a phone-shaped one, and if a held-upright phone still
 // hands back a wide picture, ask once more with the sides swapped.
 export const VIDEO_SHAPE = { width: { ideal: 720 }, height: { ideal: 1280 }, aspectRatio: { ideal: 9 / 16 } };
-async function upright(track) {
-  const portrait = (globalThis.innerHeight ?? 1) >= (globalThis.innerWidth ?? 0);
-  const st = track?.getSettings?.() ?? {};
-  if (portrait && st.width && st.height && st.width > st.height) {
-    try { await track.applyConstraints({ width: { ideal: st.height }, height: { ideal: st.width }, aspectRatio: { ideal: 9 / 16 } }); } catch { /* keep what it gave */ }
+// Horizontal: the phone lies on its side and the page with it, and the picture is wide (16:9).
+export const WIDE_SHAPE = { width: { ideal: 1280 }, height: { ideal: 720 }, aspectRatio: { ideal: 16 / 9 } };
+/** Whether the page itself lies on its side (wider than tall). The picture follows the page. */
+export const pageWide = (g = globalThis) => (g.innerWidth ?? 0) > (g.innerHeight ?? 1);
+/**
+ * What to ask the camera for when its picture doesn't have the page's shape, or null when it
+ * does. Upright: the sides it gave, swapped. On its side: first a plain wide picture, and if
+ * the phone still hands back a tall one (`tried`), the sides it gave, swapped.
+ */
+export function reshape({ wide, width, height, tried = false }) {
+  if (!width || !height) return null;
+  if (wide ? width >= height : height >= width) return null;
+  if (wide && !tried) return WIDE_SHAPE;
+  return { width: { ideal: height }, height: { ideal: width }, aspectRatio: { ideal: wide ? 16 / 9 : 9 / 16 } };
+}
+async function fitScreen(track) {
+  const wide = pageWide();
+  for (const tried of [false, true]) {
+    const st = track?.getSettings?.() ?? {};
+    const ask = reshape({ wide, width: st.width, height: st.height, tried });
+    if (!ask) return;
+    try { await track.applyConstraints(ask); } catch { return; /* keep what it gave */ }
+    if (!wide) return;
   }
 }
 async function camera(facing = "user") {
-  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, ...VIDEO_SHAPE, frameRate: { ideal: 24, max: 30 } } });
-  await upright(stream.getVideoTracks()[0]);
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, ...(pageWide() ? WIDE_SHAPE : VIDEO_SHAPE), frameRate: { ideal: 24, max: 30 } } });
+  await fitScreen(stream.getVideoTracks()[0]);
   return stream;
 }
 async function microphone() {
@@ -118,10 +185,11 @@ async function capVideo(pc) {
     try {
       const params = sender.getParameters();
       params.encodings = params.encodings?.length ? params.encodings : [{}];
-      const h = sender.track.getSettings?.().height ?? 0;
+      const st = sender.track.getSettings?.() ?? {};
+      const long = Math.max(st.width ?? 0, st.height ?? 0); // tall or wide: the same weight
       params.encodings.forEach((e) => {
         e.maxBitrate = VIDEO_KBPS * 1000;
-        if (h > 900) e.scaleResolutionDownBy = h / 854; // about 480×854 to each viewer
+        if (long > 900) e.scaleResolutionDownBy = long / 854; // about 480×854 (or 854×480) to each viewer
       });
       await sender.setParameters(params);
     } catch { /* the browser picks its own rate */ }
@@ -440,8 +508,10 @@ function startLive({ group, muscle }) {
   const peers = new Map(); // signal id -> RTCPeerConnection
   const room = chatRoom();
 
+  let releaseTurn = () => {}; // set once the live screen is up: lets the page stand upright again
   const stopAll = () => {
     clearInterval(tick);
+    releaseTurn();
     for (const pc of peers.values()) pc.close();
     stream?.getTracks().forEach((tr) => tr.stop());
     mic?.stop();
@@ -465,7 +535,14 @@ function startLive({ group, muscle }) {
           <div class="lv-word" id="lv-word">${esc(t(`live.muscles.${muscle}`))}</div>
           <div class="lv-meta" id="lv-meta">${t("live.you")}</div>
           <div class="lv-michint" id="lv-michint">${t("live.micHint")}</div>
-          <div class="lv-lenses" id="lv-lenses" role="group" aria-label="${t("live.lens")}" hidden></div>
+          <div class="lv-turnhint" id="lv-turnhint" role="status" hidden></div>
+          <div class="lv-tools">
+            <div class="lv-turn" id="lv-turn" role="group" aria-label="${t("live.shape")}">
+              <button type="button" class="lv-lens" data-turn="tall" aria-pressed="true" aria-label="${t("live.tall")}">${icon("phoneTall", { size: 18 })}</button>
+              <button type="button" class="lv-lens" data-turn="wide" aria-pressed="false" aria-label="${t("live.wide")}">${icon("phoneWide", { size: 18 })}</button>
+            </div>
+            <div class="lv-lenses" id="lv-lenses" role="group" aria-label="${t("live.lens")}" hidden></div>
+          </div>
           <div class="lv-host-row">
             <form class="lv-say" autocomplete="off">
               <input class="lv-input" name="c" maxlength="${COMMENT_MAX}" enterkeyhint="send" placeholder="${t("live.reply")}" aria-label="${t("live.reply")}" />
@@ -503,9 +580,9 @@ function startLive({ group, muscle }) {
       $("lv-mic").addEventListener("click", () => setMic(!micOn));
       /** Swaps the camera being sent (the other side, or another lens) without interrupting the live. */
       const swapCamera = async (which) => {
-        const fresh = await navigator.mediaDevices.getUserMedia({ video: { ...which, ...VIDEO_SHAPE, frameRate: { ideal: 24, max: 30 } } });
+        const fresh = await navigator.mediaDevices.getUserMedia({ video: { ...which, ...(pageWide() ? WIDE_SHAPE : VIDEO_SHAPE), frameRate: { ideal: 24, max: 30 } } });
         const track = fresh.getVideoTracks()[0];
-        await upright(track);
+        await fitScreen(track);
         const old = stream.getVideoTracks()[0];
         for (const pc of peers.values()) pc.getSenders().find((s) => s.track?.kind === "video")?.replaceTrack(track);
         stream.removeTrack(old); old.stop(); stream.addTrack(track);
@@ -552,6 +629,70 @@ function startLive({ group, muscle }) {
         drawLenses();
       });
 
+      // Vertical or horizontal. The picture has the page's shape, so "horizontal" means the page
+      // lies on its side. An installed app on Android (or a page shown full screen) can turn
+      // itself; an iPhone's page turns only when the phone does, so there the button says so.
+      let wentFull = false;
+      let turnBusy = false;
+      let hintTimer = null;
+      let fitTimers = [];
+      const drawTurn = () => panel.querySelectorAll("[data-turn]").forEach((b) => b.setAttribute("aria-pressed", String((b.dataset.turn === "wide") === pageWide())));
+      const turnHint = (key) => {
+        clearTimeout(hintTimer);
+        $("lv-turnhint").textContent = key ? t(key) : "";
+        $("lv-turnhint").hidden = !key;
+        if (key) hintTimer = setTimeout(() => turnHint(""), 6000);
+      };
+      const turnScreen = async (wide) => {
+        const so = globalThis.screen?.orientation;
+        if (typeof so?.lock !== "function") return false;
+        try { await so.lock(wide ? "landscape" : "portrait"); } catch {
+          if (!wide) return false;
+          // a page in a browser tab may turn itself only while it is shown full screen
+          try { await panel.requestFullscreen({ navigationUI: "hide" }); wentFull = true; await so.lock("landscape"); } catch {
+            if (wentFull) { wentFull = false; document.exitFullscreen?.().catch(() => {}); }
+            return false;
+          }
+          return true;
+        }
+        if (!wide && wentFull) { wentFull = false; document.exitFullscreen?.().catch(() => {}); }
+        return true;
+      };
+      // the page turned (by the button, or with the phone): the picture takes its shape
+      const onTurned = () => {
+        fitTimers.forEach(clearTimeout);
+        const refit = async () => {
+          if (ended) return;
+          drawTurn();
+          if (pageWide() === ($("lv-turnhint").dataset.want === "wide")) turnHint("");
+          const track = stream?.getVideoTracks()[0];
+          if (track) await fitScreen(track);
+          drawLenses();
+        };
+        fitTimers = [setTimeout(refit, 350), setTimeout(refit, 1400)]; // twice: some phones report the new size late
+      };
+      globalThis.addEventListener("resize", onTurned);
+      releaseTurn = () => {
+        globalThis.removeEventListener("resize", onTurned);
+        fitTimers.forEach(clearTimeout);
+        clearTimeout(hintTimer);
+        try { globalThis.screen?.orientation?.unlock?.(); } catch { /* it was never held */ }
+        if (wentFull) { wentFull = false; document.exitFullscreen?.().catch(() => {}); }
+      };
+      $("lv-turn").addEventListener("click", async (e) => {
+        const b = e.target.closest("[data-turn]");
+        if (!b || turnBusy) return;
+        const wide = b.dataset.turn === "wide";
+        if (wide === pageWide()) { turnHint(""); return; }
+        turnBusy = true;
+        const turned = await turnScreen(wide);
+        turnBusy = false;
+        if (ended) return;
+        $("lv-turnhint").dataset.want = wide ? "wide" : "tall";
+        turnHint(turned ? "" : wide ? "live.turnWide" : "live.turnTall");
+      });
+      drawTurn();
+
       const chat = chatView(panel, t("live.you"));
       room.onMessage((msg) => chat.show(msg));
       const form = panel.querySelector(".lv-say");
@@ -563,6 +704,7 @@ function startLive({ group, muscle }) {
 
       const drop = (sig) => { peers.get(sig)?.close(); peers.delete(sig); room.leave(sig); };
       const answer = async (o) => {
+        const t0 = Date.now();
         const pc = new RTCPeerConnection({ iceServers: lastIce });
         peers.set(o.id, pc);
         pc.addEventListener("datachannel", (e) => {
@@ -573,13 +715,19 @@ function startLive({ group, muscle }) {
           dc.addEventListener("close", () => room.leave(o.id));
         });
         stream.getVideoTracks().forEach((tr) => pc.addTrack(tr, stream));
-        pc.addEventListener("connectionstatechange", () => { if (["failed", "closed"].includes(pc.connectionState)) drop(o.id); });
+        let told = "";
+        pc.addEventListener("connectionstatechange", () => {
+          const state = pc.connectionState;
+          // one line in the server's log per outcome: the only way to see afterwards why someone saw nothing
+          if ((state === "connected" || state === "failed") && told !== state) { told = state; api({ op: "liveReport", signal: o.id, stage: `host-${state}`, ms: Date.now() - t0, ice: pc.iceConnectionState }); }
+          if (["failed", "closed"].includes(state)) drop(o.id);
+        });
         await pc.setRemoteDescription({ type: "offer", sdp: o.offer });
         const sound = pc.getTransceivers().find((tr) => tr.receiver?.track?.kind === "audio");
         if (sound) { sound.direction = "sendonly"; if (micOn && mic) await sound.sender.replaceTrack(mic); }
         await pc.setLocalDescription(await pc.createAnswer());
         await capVideo(pc);
-        await iceDone(pc);
+        await iceDone(pc, { relayExpected: hasRelay(lastIce) });
         await api({ op: "liveAnswer", signal: o.id, answer: pc.localDescription.sdp });
       };
 
@@ -634,6 +782,10 @@ function watcher(slide, s, { sound = () => false, onAutoplayBlocked = () => {}, 
   let dc = null;
   let signal = null;
   let stopped = false;
+  let tries = 0;          // times it started over by itself for this viewing
+  let startedAt = 0;
+  let gotPicture = false; // a frame of their video has actually been drawn
+  let pictureTimer = null;
   const chat = chatView(slide, s.name);
   const form = slide.querySelector(".lv-say");
   form.addEventListener("submit", (e) => {
@@ -648,20 +800,55 @@ function watcher(slide, s, { sound = () => false, onAutoplayBlocked = () => {}, 
   });
   const video = slide.querySelector("video.lv-main");
   const status = (key) => { const el = slide.querySelector(".lv-status"); el.textContent = key ? t(key) : ""; el.hidden = !key; };
-  const stop = () => {
-    stopped = true;
+  const report = (stage, extra = {}, sig = signal) => { if (sig) api({ op: "liveReport", signal: sig, stage, ms: Date.now() - startedAt, ...extra }); };
+  // "Connecting…" stays until their picture is really on screen (it used to go as soon as the
+  // other phone answered, which left a black screen and no word while the video was still coming)
+  const sawPicture = () => {
+    if (!pc || gotPicture || !video.srcObject || !video.videoWidth) return;
+    gotPicture = true;
+    clearTimeout(pictureTimer);
+    status("");
+    const mine = pc;
+    pairOf(mine).then((pair) => { if (mine === pc) report("picture", { pair }); });
+  };
+  ["loadeddata", "playing", "resize", "timeupdate"].forEach((ev) => video.addEventListener(ev, sawPicture));
+  const letGo = () => {
+    clearTimeout(pictureTimer);
+    gotPicture = false;
     pc?.close();
     pc = null;
     dc = null;
-    chat.clear();
     video.srcObject = null;
     slide.querySelector(".lv-bg").srcObject = null;
     if (signal) api({ op: "liveLeave", signal });
     signal = null;
   };
+  const stop = () => {
+    stopped = true;
+    tries = 0;
+    chat.clear();
+    letGo();
+  };
+  // No connection, or one with no picture: once, it starts over from nothing by itself (a second
+  // go often gets through); after that it says so instead of leaving a black screen.
+  const again = async (why) => {
+    const mine = pc;
+    if (stopped || !mine) return;
+    const sig = signal;
+    const pair = await pairOf(mine);
+    if (stopped || mine !== pc) return;
+    report(why, { ice: mine.iceConnectionState, conn: mine.connectionState, pair }, sig);
+    if (tries >= 1) { clearTimeout(pictureTimer); status("live.blocked"); return; }
+    tries += 1;
+    letGo();
+    status("live.reconnecting");
+    start().catch(() => status("live.failed"));
+  };
   const start = async () => {
     stopped = false;
-    status("live.connecting");
+    gotPicture = false;
+    startedAt = Date.now();
+    status(tries ? "live.reconnecting" : "live.connecting");
     pc = new RTCPeerConnection({ iceServers: lastIce });
     const mine = pc;
     pc.addTransceiver("video", { direction: "recvonly" });
@@ -694,16 +881,16 @@ function watcher(slide, s, { sound = () => false, onAutoplayBlocked = () => {}, 
       video.muted = !sound();
       // a phone that won't play sound without a tap plays muted, and the button says so
       video.play().catch(() => { video.muted = true; video.play().catch(() => {}); onAutoplayBlocked(); });
-      status("");
+      sawPicture();
     });
     pc.addEventListener("connectionstatechange", () => {
       if (mine !== pc) return;
-      if (pc.connectionState === "failed") status("live.blocked");
+      if (pc.connectionState === "failed") again("failed");
       if (pc.connectionState === "disconnected") status("live.reconnecting");
-      if (pc.connectionState === "connected") status("");
+      if (pc.connectionState === "connected") status(gotPicture ? "" : "live.connecting");
     });
     await pc.setLocalDescription(await pc.createOffer());
-    await iceDone(pc);
+    await iceDone(pc, { relayExpected: hasRelay(lastIce) });
     if (stopped || mine !== pc) return;
     const join = await api({ op: "liveJoin", id: s.id, offer: pc.localDescription.sdp });
     if (stopped || mine !== pc) { if (join.ok) api({ op: "liveLeave", signal: join.signal }); return; }
@@ -718,6 +905,9 @@ function watcher(slide, s, { sound = () => false, onAutoplayBlocked = () => {}, 
       if (w.ok && w.answer && !answered) {
         answered = true;
         await pc.setRemoteDescription({ type: "answer", sdp: w.answer });
+        report("answered");
+        clearTimeout(pictureTimer);
+        pictureTimer = setTimeout(() => { if (!gotPicture && mine === pc) again("no-picture"); }, PICTURE_WAIT_MS);
       }
       if (!answered && Date.now() > until) { status("live.blocked"); break; }
       await sleep(answered ? VIEW_BEAT_MS : 1000);
@@ -726,7 +916,7 @@ function watcher(slide, s, { sound = () => false, onAutoplayBlocked = () => {}, 
   const hear = slide.querySelector(".lv-hear");
   hear.addEventListener("click", () => onWantSound());
   const setSound = (on) => { video.muted = !on; if (on) video.play().catch(() => {}); hear.hidden = true; };
-  return { start: () => start().catch(() => status("live.failed")), stop, setSound };
+  return { start: () => { tries = 0; return start().catch(() => status("live.failed")); }, stop, setSound };
 }
 
 function slideHtml(s) {

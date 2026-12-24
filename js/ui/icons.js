@@ -56,6 +56,9 @@ const RAW = {
   // two arrows closing in / opening out: one size smaller, one size bigger
   shrink: `<path d="M19 5l-5.2 5.2M13.8 6.4v3.8h3.8M5 19l5.2-5.2M10.2 17.6v-3.8H6.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`,
   grow: `<path d="M13.6 10.4 19 5M15.2 5H19v3.8M10.4 13.6 5 19M8.8 19H5v-3.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`,
+  // a phone standing up, and one lying on its side: the live picture's shape
+  phoneTall: `<rect x="7" y="3" width="10" height="18" rx="2.6" fill="none" stroke="currentColor" stroke-width="2"/><line x1="10.6" y1="17.6" x2="13.4" y2="17.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>`,
+  phoneWide: `<rect x="3" y="7" width="18" height="10" rx="2.6" fill="none" stroke="currentColor" stroke-width="2"/><line x1="17.6" y1="10.6" x2="17.6" y2="13.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>`,
   // a padlock: the radio's own lock (js/ui/radio.js, setPocket)
   lock: `<rect x="5" y="10.5" width="14" height="10" rx="2.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8.2 10.5V8a3.8 3.8 0 0 1 7.6 0v2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>`,
   trayDown: `<path d="M12 4v10M8 10.5l4 4 4-4M5 19.5h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`,

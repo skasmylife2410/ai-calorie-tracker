@@ -1798,6 +1798,11 @@
     "tapToHear": "Toca para oír a {name}",
     "isLive": "{name} está en vivo",
     "lens": "Lente de la cámara",
+    "shape": "Formato del video",
+    "tall": "Vertical",
+    "wide": "Horizontal",
+    "turnWide": "Gira el teléfono de lado. Si la pantalla no gira, quita el bloqueo de rotación del teléfono.",
+    "turnTall": "Pon el teléfono derecho para volver a vertical.",
     "lenses": {
       "auto": "Automática",
       "ultra": "Gran angular",

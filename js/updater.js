@@ -7,7 +7,8 @@
 //   - found on coming back to the app: straight away (it looks like the app just opened),
 //   - found while someone is using it: at the next tab switch or when the app goes to the
 //     background, so a screen they're reading never jumps,
-//   - and never with a sheet, the camera or half-typed text open.
+//   - and never with a sheet, the camera or half-typed text open, nor during a live or with
+//     the radio on (those would be cut off, even with the app in the background).
 // After the reload a small "Updated" note shows once.
 
 import { BUILD } from "./build.js";
@@ -55,6 +56,10 @@ export function safeToReload(doc = globalThis.document) {
   // Sharing hands a file to another app, which reads it after Boca0 goes to the background;
   // reloading then would empty the share. Wait until it's done, hidden or not.
   if ((globalThis.__snapcalBusyUntil ?? 0) > Date.now()) return false;
+  // A live (yours, or one you're watching) and the radio go on with the app in the background
+  // or the phone locked, and with the radio shrunk while you use the app. A reload would cut
+  // them off, so the update waits until they're over.
+  if (doc.querySelector(".lv-cover, .rd")) return false;
   if (doc.visibilityState === "hidden") return true;
   if (doc.querySelector(".sheet-panel, .fullscreen-cover, .auth-screen, .onb")) return false;
   const el = doc.activeElement;

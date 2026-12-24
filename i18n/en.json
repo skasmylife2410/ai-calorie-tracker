@@ -1798,6 +1798,11 @@
     "tapToHear": "Tap to hear {name}",
     "isLive": "{name} is live",
     "lens": "Camera lens",
+    "shape": "Video shape",
+    "tall": "Vertical",
+    "wide": "Horizontal",
+    "turnWide": "Turn the phone on its side. If the screen doesn't turn, switch off the phone's rotation lock.",
+    "turnTall": "Stand the phone upright to go back to vertical.",
     "lenses": {
       "auto": "Automatic",
       "ultra": "Ultra wide",

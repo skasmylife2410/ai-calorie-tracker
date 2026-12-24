@@ -8,6 +8,7 @@
 // these two short texts are stored; nothing is recorded.
 //
 // POST { op: "live", group? }                        -> { ok, sessions, ice, mine }  (no group: all of yours)
+// POST { op: "liveReport", signal, stage, ms, ... }  -> { ok }  (how a viewer's connection went, to the log)
 // POST { op: "liveLevel" }                          -> { ok, level, trainingDays, perWeek, weeks }  (from their exercise log)
 // POST { op: "liveStart", group, muscle }           -> { ok, id, level }   (tells the group, once in a while)
 // POST { op: "liveBeat", id }                        -> { ok, offers: [{ id, viewer, name, offer }], left, watching }
@@ -140,6 +141,15 @@ export async function handleLive(op, me, body) {
   }
 
   if (op === "liveLevel") return { ok: true, ...(await levelOf(me)) };
+
+  // How one viewer's connection went ("answered", "picture", "no-picture", "failed", and the
+  // host's side of it), written to this function's log. The video never passes through the
+  // server, so without this there is nothing to look at when someone says they saw nothing.
+  if (op === "liveReport") {
+    const word = (v, n = 24) => String(v ?? "").replace(/[^a-zA-Z0-9/_-]/g, "").slice(0, n);
+    console.log("[live]", JSON.stringify({ who: me, signal: word(body.signal, 8), stage: word(body.stage), ms: Math.max(0, Math.round(Number(body.ms)) || 0), ice: word(body.ice), conn: word(body.conn), pair: word(body.pair) }));
+    return { ok: true };
+  }
 
   if (op === "liveStart") {
     const group = String(body.group ?? "");

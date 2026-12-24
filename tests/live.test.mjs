@@ -264,3 +264,79 @@ test("the relay: Cloudflare credentials when it's set up, cached, never port 53,
   resetRelayCache();
   assert.deepEqual(await relayServers(env, { fetchImpl: async () => ({ ok: false, status: 401 }), now: 4000 }), [], "a failure never breaks going live");
 });
+
+test("vertical or horizontal: the camera's picture takes the page's shape", async () => {
+  const { VIDEO_SHAPE, WIDE_SHAPE, pageWide, reshape } = await import("../js/ui/live.js");
+  assert.equal(pageWide({ innerWidth: 393, innerHeight: 852 }), false, "a phone held upright");
+  assert.equal(pageWide({ innerWidth: 852, innerHeight: 393 }), true, "the page lying on its side");
+  assert.equal(pageWide({}), false);
+  assert.ok(VIDEO_SHAPE.height.ideal > VIDEO_SHAPE.width.ideal && WIDE_SHAPE.width.ideal > WIDE_SHAPE.height.ideal);
+
+  // it already fits: nothing to ask
+  assert.equal(reshape({ wide: false, width: 720, height: 1280 }), null);
+  assert.equal(reshape({ wide: true, width: 1280, height: 720 }), null);
+  assert.equal(reshape({ wide: true, width: 480, height: 480 }), null, "a square picture is left alone");
+  assert.equal(reshape({ wide: true, width: 0, height: 0 }), null, "a camera that says nothing about its size is left alone");
+  // upright page, wide picture: the sides it gave, swapped (as it always did)
+  assert.deepEqual(reshape({ wide: false, width: 1280, height: 720 }), { width: { ideal: 720 }, height: { ideal: 1280 }, aspectRatio: { ideal: 9 / 16 } });
+  // page on its side, tall picture: a plain wide one first, then the sides it gave, swapped
+  assert.deepEqual(reshape({ wide: true, width: 720, height: 1280 }), WIDE_SHAPE);
+  assert.deepEqual(reshape({ wide: true, width: 480, height: 854, tried: true }), { width: { ideal: 854 }, height: { ideal: 480 }, aspectRatio: { ideal: 16 / 9 } });
+});
+
+test("a live lets the screen stand upright again when it ends", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const js = await readFile(new URL("../js/ui/live.js", import.meta.url), "utf8");
+  const stop = js.slice(js.indexOf("const stopAll = () => {"), js.indexOf("const audioSender"));
+  assert.match(stop, /releaseTurn\(\);/, "ending the live gives the screen back");
+  const release = js.slice(js.indexOf("releaseTurn = () => {"), js.indexOf('$("lv-turn").addEventListener'));
+  assert.match(release, /orientation\?\.unlock\?\.\(\)/, "the turn it asked for is let go");
+  assert.match(release, /removeEventListener\("resize", onTurned\)/, "and it stops following the page");
+  assert.match(js, /const long = Math\.max\(st\.width \?\? 0, st\.height \?\? 0\)/, "each viewer's copy is sized by the long side, tall or wide");
+});
+
+test("a phone sends its addresses as soon as it has what a connection needs", async () => {
+  const { enoughIce, hasRelay } = await import("../js/ui/live.js");
+  assert.equal(enoughIce({}), false, "nothing gathered yet");
+  assert.equal(enoughIce({ complete: true }), true);
+  assert.equal(enoughIce({ relay: true }), true, "the relay's address is in: nothing better is coming");
+  assert.equal(enoughIce({ sinceSrflx: 100 }), false);
+  assert.equal(enoughIce({ sinceSrflx: 250 }), true, "no relay to wait for: a public address and a moment");
+  assert.equal(enoughIce({ sinceSrflx: 500, relayExpected: true }), false, "a relay is set up: give it a little longer");
+  assert.equal(enoughIce({ sinceSrflx: 900, relayExpected: true }), true, "a relay that doesn't answer is not waited for");
+  assert.equal(enoughIce({ sinceHost: 800 }), false);
+  assert.equal(enoughIce({ sinceHost: 1500 }), true, "no public address at all: the local ones go alone (the same wifi still connects)");
+  assert.equal(enoughIce({ elapsed: 3000 }), true, "never longer than three seconds");
+
+  assert.equal(hasRelay([{ urls: ["stun:stun.l.google.com:19302"] }]), false);
+  assert.equal(hasRelay([{ urls: ["stun:x"] }, { urls: ["turn:relay.example:3478", "turns:relay.example:5349"], username: "u", credential: "c" }]), true);
+  assert.equal(hasRelay([{ urls: "TURN:relay.example:80" }]), true);
+  assert.equal(hasRelay(null), false);
+});
+
+test("how a viewer's connection went is written to the server's log, cleaned", async () => {
+  const lines = [];
+  const real = console.log;
+  console.log = (...a) => lines.push(a.join(" "));
+  try {
+    reset();
+    const res = mockRes();
+    await groups(as("aelson", { op: "liveReport", signal: "abcdef12-3456-7890", stage: "picture<script>", ms: 3394.6, pair: "host/srflx", ice: "connected", conn: "connected\n[live] forged" }), res);
+    assert.equal(res.code, 200);
+    assert.equal(res.body.ok, true);
+  } finally { console.log = real; }
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^\[live\] \{/);
+  const logged = JSON.parse(lines[0].slice("[live] ".length));
+  assert.deepEqual(logged, { who: "aelson", signal: "abcdef12", stage: "picturescript", ms: 3395, ice: "connected", conn: "connectedliveforged", pair: "host/srflx" });
+});
+
+test("the watcher keeps saying Connecting until the picture shows, and starts over once by itself", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const js = await readFile(new URL("../js/ui/live.js", import.meta.url), "utf8");
+  const w = js.slice(js.indexOf("function watcher("), js.indexOf("function slideHtml("));
+  assert.match(w, /if \(!pc \|\| gotPicture \|\| !video\.srcObject \|\| !video\.videoWidth\) return;/, "a picture counts only once a frame has a size");
+  assert.doesNotMatch(w.slice(w.indexOf('pc.addEventListener("track"'), w.indexOf('pc.addEventListener("connectionstatechange"')), /status\(""\)/, "the other phone answering is not yet a picture");
+  assert.match(w, /if \(tries >= 1\) \{ clearTimeout\(pictureTimer\); status\("live\.blocked"\); return; \}/, "one more go, then it says so");
+  assert.match(w, /pictureTimer = setTimeout\(\(\) => \{ if \(!gotPicture && mine === pc\) again\("no-picture"\); \}, PICTURE_WAIT_MS\);/);
+});
