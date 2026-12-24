@@ -3674,7 +3674,7 @@ html[data-ai-dock] .bottom-safe-spacer { height: 204px; }
 .rd-time span { font-size: 16px; color: #A3A3A8; white-space: nowrap; }
 @media (max-width: 374px) { .rd-time b { font-size: 30px; } .rd-time .rd-skip { padding: 0 12px; } } /* narrow phones: the song's length stays on the time's line */
 .rd-skip { align-self: center; margin-left: auto; height: 36px; padding: 0 16px; border: 0; border-radius: 18px; background: none; box-shadow: inset 0 0 0 1px #3A3A3C; font-size: 14px; font-weight: 600; }
-.rd.is-full .rd-expand, .rd.is-full .rd-stop { display: none; }
+.rd-expand, .rd-size, .rd.is-full .rd-stop { display: none; }
 .rd-body { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 12px 16px; }
 
 /* where you hear it: a ring marks the one in use */
@@ -3754,7 +3754,7 @@ button.rd-item { width: 100%; border-left: 0; border-right: 0; border-bottom: 0;
 @media (max-height: 700px) { .rd-viz { height: 44px; } .rd-vizbtn { margin-top: 10px; } }
 .rd-mini-pause, .rd-dockbtn, .rd-by-paused { display: none; }
 .rd.is-float .rd-by-paused { display: inline; }
-.rd.is-float .rd-dockbtn { display: grid; }
+.rd.is-float .rd-dockbtn, .rd.is-float .rd-size { display: grid; }
 .rd.is-float .rd-screen { grid-column: 1 / -1; width: 100%; aspect-ratio: 16 / 9; }
 .rd.is-float.is-silent .rd-screen { display: none; }
 .rd.is-float .rd-screen-msg { font-size: 11.5px; padding: 5px 8px; }
@@ -3861,6 +3861,32 @@ button.rd-item { width: 100%; border-left: 0; border-right: 0; border-bottom: 0;
 .rd.is-float.is-docked .rd-mini-pause { grid-column: 3; display: grid; }
 .rd.is-float.is-docked .rd-icon { align-self: end; margin-bottom: 6px; }
 .rd.is-float.is-docked .rd-stop { margin-right: 6px; }
+/* The small player's two smaller looks (data-look, set by applyLook): a small picture beside the
+   song's name, or little more than the name. The picture is the live video itself, shrunk and
+   deaf to touches, never a still and never hidden: a song may play only while its video shows.
+   One row: picture, name, pause, size (and, lying in Home, the button that takes it out). */
+.rd.is-float:not([data-look="video"]) .rd-stage { grid-template-columns: auto minmax(0, 1fr) auto auto auto; grid-template-rows: auto; }
+.rd.is-float:not([data-look="video"]) .rd-screen { grid-column: 1; grid-row: 1; pointer-events: none; }
+.rd.is-float:not([data-look="video"]) .rd-now { grid-column: 2; grid-row: 1; align-self: center; }
+.rd.is-float:not([data-look="video"]) .rd-title { display: block; white-space: nowrap; font-size: 13.5px; }
+.rd.is-float:not([data-look="video"]) .rd-mini-pause { grid-column: auto; display: grid; }
+.rd.is-float:not([data-look="video"]) .rd-icon { align-self: center; margin-bottom: 0; }
+.rd.is-float:not([data-look="video"]) .rd-stop, .rd.is-float:not(.is-docked):not([data-look="video"]) .rd-dockbtn { display: none; }
+.rd.is-float:not([data-look="video"]) .rd-size { margin-right: 6px; }
+.rd.is-float.is-docked:not([data-look="video"]) .rd-size { margin-right: 0; }
+.rd.is-float.is-docked:not([data-look="video"]) .rd-dockbtn { margin-right: 6px; }
+.rd.is-float[data-look="still"] { width: 248px; border-radius: 16px; }
+.rd.is-float[data-look="still"] .rd-screen { width: 80px; margin: 5.5px 0 5.5px 6px; border-radius: 9px; }
+.rd.is-float[data-look="still"] .rd-now { padding: 0 2px 0 10px; }
+.rd.is-float[data-look="title"] { width: 216px; border-radius: 22px; }
+.rd.is-float[data-look="title"] .rd-screen { width: 48px; margin: 8.5px 0 8.5px 10px; border-radius: 6px; }
+.rd.is-float[data-look="title"] .rd-now { padding: 0 2px 0 9px; }
+.rd.is-float[data-look="title"] .rd-by { display: none; }
+.rd.is-float.is-docked[data-look] { width: auto; }
+.rd.is-float.is-docked[data-look="still"] { border-radius: 18px; }
+/* in silence the picture is gone (nothing plays), and so is it for a Spotify listener who chose the name alone */
+.rd.is-float.is-silent:not([data-look="video"]) .rd-now, .rd.is-spotify.is-float[data-look="title"] .rd-now { padding-left: 14px; }
+.rd.is-spotify.is-float[data-look="title"] .rd-screen { display: none; }
 .rdk { display: flex; align-items: center; gap: 4px; height: 60px; padding: 0 6px 0 8px; border-radius: 22px; background: #0A0A0A; color: #F2F2F2; box-shadow: 0 0 0 1px rgba(255,255,255,.1); }
 .rdk button { font: inherit; color: inherit; border: 0; background: none; padding: 0; margin: 0; cursor: pointer; }
 .rdk button:focus-visible { outline: 2px solid #F2F2F2; outline-offset: 2px; }

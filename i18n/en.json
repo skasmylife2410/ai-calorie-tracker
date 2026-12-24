@@ -1976,6 +1976,8 @@
     "docked": "The radio is on Home now",
     "see": "Show",
     "vizNext": "Change visualiser",
+    "smaller": "Make smaller",
+    "bigger": "Make bigger",
     "pocket": {
       "lock": "Lock screen",
       "unlock": "Unlock",

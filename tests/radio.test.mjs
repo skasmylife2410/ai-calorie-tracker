@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 const { stationAt, youtubeId, isoSeconds, decodeEntities, MAX_TRACK_S } = await import("../api/_radio.js");
 const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
-const { clock, offsetAt, advance, looksLikeLink, thumbOf, dotsOn, initialOf, songOf, placeWidget, placeCard, snapWidget, widgetShows, quietStep, eqLevels, DOT, CARD, QUIET_GRACE_MS, QUIET_LEAVE_MS, soundStep, radioPlace, pauseIsTheirs, queueChoices, pocketOffered, unlockStep } = await import("../js/ui/radio.js");
+const { clock, offsetAt, advance, looksLikeLink, thumbOf, dotsOn, initialOf, songOf, placeWidget, placeCard, snapWidget, widgetShows, quietStep, eqLevels, DOT, CARD, QUIET_GRACE_MS, QUIET_LEAVE_MS, soundStep, radioPlace, pauseIsTheirs, queueChoices, pocketOffered, unlockStep, LOOKS, savedLook, nextLook, lookNow } = await import("../js/ui/radio.js");
 const { searchText, pickMatch } = await import("../js/ui/radio-spotify.js");
 
 const T0 = Date.parse("2026-12-19T15:00:00Z");
@@ -304,4 +304,34 @@ test("the lock keeps the video in view and takes no touches meant for it", async
   assert.match(css, /\.rd\.is-pocket \.rd-screen \{ pointer-events: none;/, "touches don't reach the player while locked");
   assert.match(js, /if \(float\) setPocket\(false\);/, "shrinking the radio unlocks it");
   assert.match(js, /if \(R\.pocket && !lockable\) \{ setPocket\(false\); return; \}/, "it unlocks by itself when the music runs out");
+});
+
+test("the small player's size: video, small picture, name, and round again", () => {
+  assert.deepEqual([...LOOKS], ["video", "still", "title"]);
+  assert.equal(savedLook(null), "video", "nothing stored: the video, as it always was");
+  assert.equal(savedLook("nonsense"), "video");
+  assert.equal(savedLook("title"), "title");
+  assert.equal(nextLook("video"), "still");
+  assert.equal(nextLook("still"), "title");
+  assert.equal(nextLook("title"), "video", "from the smallest the button goes back up");
+  assert.equal(nextLook(undefined), "still");
+  assert.equal(lookNow({ pref: "title", needsTap: false }), "title");
+  assert.equal(lookNow({ pref: "title", needsTap: true }), "video", "a song waiting for a tap is shown as the video: the smaller looks take no touches");
+  assert.equal(lookNow({ pref: null, needsTap: false }), "video");
+});
+
+test("the smaller looks shrink the video but never hide it or swap it for a still", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const css = await readFile(new URL("../css/app.css", import.meta.url), "utf8");
+  const rules = css.split("\n").filter((line) => line.includes("[data-look"));
+  assert.ok(rules.length >= 10, "the looks are styled");
+  for (const rule of rules) {
+    const hidesVideo = /\.rd-(screen|player)\b[^{]*\{[^}]*(display: none|visibility: hidden|opacity: 0)/.test(rule) || /\.rd-screen iframe[^{]*\{[^}]*display: none/.test(rule);
+    // the one exception: a Spotify listener has no video at all (the cover stands there), so the name alone may drop it
+    assert.ok(!hidesVideo || rule.startsWith(".rd.is-spotify."), `a look must not hide the YouTube video: ${rule.slice(0, 90)}`);
+  }
+  assert.match(css, /\.rd\.is-float:not\(\[data-look="video"\]\) \.rd-screen \{[^}]*pointer-events: none;/, "shrunk, the video takes no touches (a stray tap would pause the group)");
+  const still = css.match(/\.rd\.is-float\[data-look="still"\] \.rd-screen \{ width: (\d+)px/);
+  const title = css.match(/\.rd\.is-float\[data-look="title"\] \.rd-screen \{ width: (\d+)px/);
+  assert.ok(Number(still?.[1]) >= 64 && Number(title?.[1]) >= 40, "the picture stays big enough to see");
 });

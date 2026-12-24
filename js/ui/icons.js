@@ -53,6 +53,9 @@ const RAW = {
   // put away into the page (an arrow into a tray), and take out to float (an arrow leaving a frame)
   pauseFill: `<rect x="6" y="5" width="4.2" height="14" rx="1.3"/><rect x="13.8" y="5" width="4.2" height="14" rx="1.3"/>`,
   playFill: `<path d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l10.6-6.8a.8.8 0 0 0 0-1.4L9.2 4.5A.8.8 0 0 0 8 5.2Z"/>`,
+  // two arrows closing in / opening out: one size smaller, one size bigger
+  shrink: `<path d="M19 5l-5.2 5.2M13.8 6.4v3.8h3.8M5 19l5.2-5.2M10.2 17.6v-3.8H6.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`,
+  grow: `<path d="M13.6 10.4 19 5M15.2 5H19v3.8M10.4 13.6 5 19M8.8 19H5v-3.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`,
   // a padlock: the radio's own lock (js/ui/radio.js, setPocket)
   lock: `<rect x="5" y="10.5" width="14" height="10" rx="2.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8.2 10.5V8a3.8 3.8 0 0 1 7.6 0v2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>`,
   trayDown: `<path d="M12 4v10M8 10.5l4 4 4-4M5 19.5h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`,

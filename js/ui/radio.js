@@ -14,6 +14,9 @@
 // itself: full screen, or shrunk to a floating player, so the music carries on while you log a
 // meal or look at Us (shrunk, it steps away in silence and returns with the music). The YouTube
 // player never moves in the page (moving an iframe restarts it); only CSS and its position do.
+// The small player has three sizes (LOOKS): the video, a small picture beside the song's name,
+// or little more than the name. The picture is always the live video, only smaller: a song may
+// play only while its video shows, so it is never swapped for a still or hidden.
 // An iPhone stops a YouTube player the moment it is locked or another app is in front (an Android
 // phone carries on); there only Spotify plays on. So on an iPhone the radio has a lock of its own
 // (setPocket): the screen goes black and deaf to touches, the video still shows, the music goes on.
@@ -46,6 +49,9 @@ const rememberAdsSeen = () => { try { localStorage.setItem(ADS_SEEN_KEY, "1"); }
 const POCKET_SEEN_KEY = "snapcal.radioPocketSeen";
 const pocketSeen = () => { try { return localStorage.getItem(POCKET_SEEN_KEY) === "1"; } catch { return true; } };
 const rememberPocketSeen = () => { try { localStorage.setItem(POCKET_SEEN_KEY, "1"); } catch { /* private mode */ } };
+// How much room the small player takes, on this phone: the video, a small picture, or the name.
+const LOOK_KEY = "snapcal.radioLook";
+export const LOOKS = Object.freeze(["video", "still", "title"]);
 const UNLOCK_AT = 0.85; // how far along its track the knob has to be let go to unlock
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -107,6 +113,19 @@ export function advance(state, now) {
 export function pocketOffered({ apple, source, song }) {
   return Boolean(apple) && source === "youtube" && Boolean(song);
 }
+
+/** A stored look, or the video when nothing (or nonsense) is stored. */
+export const savedLook = (stored) => (LOOKS.includes(stored) ? stored : "video");
+
+/** The size button steps down a size at a time, and from the smallest back to the video. */
+export const nextLook = (look) => LOOKS[(LOOKS.indexOf(savedLook(look)) + 1) % LOOKS.length];
+
+/**
+ * What the small player looks like right now. In the smaller looks the video takes no touches
+ * (a stray tap would pause the whole group), so a song that needs a tap to get its sound is
+ * shown as the video until it has had one.
+ */
+export const lookNow = ({ pref, needsTap }) => (needsTap ? "video" : savedLook(pref));
 
 /** Sliding the unlock knob `dx` px along a track `max` px long: where it sits, and whether letting go there unlocks. */
 export function unlockStep(dx, max) {
@@ -271,7 +290,8 @@ function rest(el, { glide = false } = {}) {
   } else {
     if (el.classList.contains("is-docked")) return; // in Home's slot: placePlayer puts it there
     const r = el.getBoundingClientRect();
-    at = placeWidget(pos, { w: r.width, h: r.height }, viewNow());
+    // never moved: the player's own usual spot whatever its size (a low one isn't the dot)
+    at = placeWidget(pos ?? DEFAULT_POS, { w: r.width, h: r.height }, viewNow());
   }
   el.classList.toggle("is-gliding", glide);
   el.style.left = `${Math.round(at.left)}px`;
@@ -696,6 +716,7 @@ export function openRadio({ group }) {
         </div>
       </div>
       <button type="button" class="rd-icon rd-mini-pause" data-rd-pause-ic></button>
+      <button type="button" class="rd-icon rd-size" data-rd-size></button>
       <button type="button" class="rd-icon rd-dockbtn" data-rd-dock aria-label="${t("radio.dock")}">${icon("trayDown", { size: 16 })}</button>
       <button type="button" class="rd-icon rd-expand" data-rd-full aria-label="${t("radio.open")}">${icon("chevronUp", { size: 18 })}</button>
       <button type="button" class="rd-icon rd-stop" data-rd-leave aria-label="${t("radio.leave")}">${icon("xmark", { size: 15 })}</button>
@@ -759,6 +780,7 @@ export function openRadio({ group }) {
     leaveBack: enterLayer(() => setFloat(true)), // it opens full screen: Back shrinks it
   };
   requestAnimationFrame(() => root.classList.add("is-in"));
+  applyLook();
 
   const $ = (sel) => root.querySelector(sel);
   $("[data-rd-mini]").addEventListener("click", () => setFloat(true));
@@ -783,6 +805,13 @@ export function openRadio({ group }) {
     if (R.state.current.pausedAt) shareResume(R); else sharePause(R);
   }));
   $("[data-rd-dock]").addEventListener("click", (e) => { e.stopPropagation(); setDocked(!prefDocked(), { tell: !prefDocked() }); });
+  $("[data-rd-size]").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const next = nextLook(root.dataset.look);
+    R.lookFallback = next; // private mode can't store it: it lasts until the radio closes
+    try { localStorage.setItem(LOOK_KEY, next); } catch { /* private mode */ }
+    applyLook();
+  });
   // the radio's own lock: on from its button (top bar, or the note that explains it), off by sliding
   root.querySelectorAll("[data-rd-pocket-on]").forEach((b) => b.addEventListener("click", () => setPocket(true)));
   $("[data-rd-pocket-close]").addEventListener("click", () => { rememberPocketSeen(); draw(); });
@@ -913,6 +942,28 @@ function setFloat(float) {
   R.leaveBack = float ? null : enterLayer(() => setFloat(true));
   settleQuiet(); // shrunk in silence, there is nothing to show
   placePlayer(); // put away, it goes to Home's slot; opened, it leaves it
+}
+
+/**
+ * Gives the small player its look (video, small picture, name): a class change only, so the
+ * video keeps playing where it is. Then the player is put back in its place, since its size changed.
+ */
+function applyLook() {
+  if (!R) return;
+  const root = R.root;
+  let pref = null;
+  try { pref = localStorage.getItem(LOOK_KEY); } catch { /* private mode */ }
+  pref = R.lookFallback ?? pref;
+  const look = lookNow({ pref, needsTap: R.hint === "sound" });
+  if (root.dataset.look === look) return;
+  root.dataset.look = look;
+  const b = root.querySelector("[data-rd-size]");
+  const grows = nextLook(look) === "video"; // at the smallest, the next step is back up
+  setHtml(b, icon(grows ? "grow" : "shrink", { size: 16 }));
+  b.setAttribute("aria-label", t(grows ? "radio.bigger" : "radio.smaller"));
+  if (!root.classList.contains("is-float")) return;
+  placePlayer();
+  if (!root.classList.contains("is-docked")) rest(root);
 }
 
 /**
@@ -1217,10 +1268,11 @@ function checkSound(r, now) {
   } else if (step === "hint" && r.hint !== "sound") {
     r.hint = "sound";
     message(t("radio.tapSound"));
-    if (R === r) setPocket(false); // the tap it asks for has to reach the video
+    if (R === r) { setPocket(false); applyLook(); } // the tap it asks for has to reach the video
   } else if (step === "ok" && r.hint === "sound") {
     r.hint = null;
     message("");
+    if (R === r) applyLook();
   }
 }
 
