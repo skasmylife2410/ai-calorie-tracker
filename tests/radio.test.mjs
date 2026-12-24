@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 const { stationAt, youtubeId, isoSeconds, decodeEntities, MAX_TRACK_S } = await import("../api/_radio.js");
 const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
-const { clock, offsetAt, advance, looksLikeLink, thumbOf, dotsOn, initialOf, songOf, placeWidget, snapWidget, widgetShows, soundStep } = await import("../js/ui/radio.js");
+const { clock, offsetAt, advance, looksLikeLink, thumbOf, dotsOn, initialOf, songOf, placeWidget, placeCard, snapWidget, widgetShows, quietStep, eqLevels, DOT, CARD, QUIET_GRACE_MS, QUIET_LEAVE_MS, soundStep } = await import("../js/ui/radio.js");
 const { searchText, pickMatch } = await import("../js/ui/radio-spotify.js");
 
 const T0 = Date.parse("2026-12-19T15:00:00Z");
@@ -135,12 +135,11 @@ test("the floating radio rests against a side, between the status bar and the ta
   const at = placeWidget(null, card, view);
   assert.equal(at.left, 393 - 200 - 12);
   assert.ok(at.top > 400 && at.top + card.h < 852 - 112, "above the tab bar");
-  // the small silent pill rests higher than the card: low down it sat on Home's water buttons
-  const pill = { w: 124, h: 46 };
-  const pillAt = placeWidget(null, pill, view);
-  assert.equal(pillAt.left, 393 - 124 - 12);
-  assert.ok(pillAt.top > 250 && pillAt.top < 330, `pill at ${pillAt.top}`);
-  assert.ok(placeWidget({ right: true, y: 0.9 }, pill, view).top > 600, "moved by hand, it stays where it was put");
+  // the dot rests higher than the player: low down it sat on Home's water buttons
+  const dotAt = placeWidget(null, DOT, view);
+  assert.equal(dotAt.left, 393 - 56 - 12);
+  assert.ok(dotAt.top > 250 && dotAt.top < 330, `dot at ${dotAt.top}`);
+  assert.ok(placeWidget({ right: true, y: 0.9 }, DOT, view).top > 600, "moved by hand, it stays where it was put");
   // dragged and let go near the top left: it remembers the left side and the top
   const pos = snapWidget({ left: 30, top: 10 }, card, view);
   assert.deepEqual(pos, { right: false, y: 0 });
@@ -154,17 +153,58 @@ test("the floating radio rests against a side, between the status bar and the ta
   assert.equal(placeWidget(low, card, { w: 360, h: 300 }).top, 56);
 });
 
-test("closing the floating radio: gone for that music, back when music next comes on", () => {
-  assert.deepEqual(widgetShows(null, "silent"), { show: true, closedIn: null });
+test("the card opens from the dot and folds back into it", () => {
+  const view = { w: 393, h: 852 };
+  const dot = placeWidget(null, DOT, view);
+  const card = placeCard(null, view);
+  assert.equal(card.top, dot.top, "its top is the dot's top");
+  assert.equal(card.left + card.w, dot.left + DOT.w, "and its outer edge is the dot's, on the right");
+  assert.deepEqual([card.w, card.h], [CARD.w, CARD.h]);
+  // on the left it opens to the right of the same edge
+  const left = { right: false, y: 0.2 };
+  assert.equal(placeCard(left, view).left, placeWidget(left, DOT, view).left);
+  // a dot resting right above the tab bar: the card moves up just enough to clear the bar
+  const low = { right: true, y: 1 };
+  const lowCard = placeCard(low, view);
+  assert.equal(lowCard.top + CARD.h, 852 - 112);
+  assert.ok(lowCard.top < placeWidget(low, DOT, view).top);
+  // a narrow phone: the card is as wide as fits, never off the screen
+  const narrow = placeCard(null, { w: 280, h: 600 });
+  assert.equal(narrow.w, 280 - 24);
+  assert.equal(narrow.left, 12);
+});
+
+test("the floating radio shows only while there is music", () => {
+  // silence: nothing floats, whatever happened before (the way in is the Radio link on Us)
+  assert.deepEqual(widgetShows(null, "silent"), { show: false, closedIn: null });
   assert.deepEqual(widgetShows(null, "on"), { show: true, closedIn: null });
-  // closed while nothing played: stays away until someone puts music on
-  assert.deepEqual(widgetShows("silent", "silent"), { show: false, closedIn: "silent" });
-  assert.deepEqual(widgetShows("silent", "on"), { show: true, closedIn: null });
-  // closed with music on: away while it lasts, and through the silence after…
+  // closed with music on: away while that music lasts…
   assert.deepEqual(widgetShows("on", "on"), { show: false, closedIn: "on" });
-  assert.deepEqual(widgetShows("on", "silent"), { show: false, closedIn: "silent" });
-  // …and back for the next music
+  // …the silence after it clears that, so the next music shows it again
+  assert.deepEqual(widgetShows("on", "silent"), { show: false, closedIn: null });
   assert.deepEqual(widgetShows(widgetShows("on", "silent").closedIn, "on"), { show: true, closedIn: null });
+});
+
+test("shrunk and tuned in, the small player steps away in silence and comes back with the music", () => {
+  // music on (not quiet): always there
+  assert.equal(quietStep({ float: true, quietFor: null }), "show");
+  // the last song has just ended: a moment before it steps away
+  assert.equal(quietStep({ float: true, quietFor: QUIET_GRACE_MS - 1 }), "show");
+  assert.equal(quietStep({ float: true, quietFor: QUIET_GRACE_MS }), "sleep");
+  // still tuned in through a long pause, then it leaves
+  assert.equal(quietStep({ float: true, quietFor: QUIET_LEAVE_MS - 1 }), "sleep");
+  assert.equal(quietStep({ float: true, quietFor: QUIET_LEAVE_MS }), "leave");
+  // full screen is a screen they opened: it stays, silent or not
+  assert.equal(quietStep({ float: false, quietFor: QUIET_LEAVE_MS * 3 }), "show");
+});
+
+test("a still dot display shows a wave: every column lit, none above the top row", () => {
+  for (const cols of [5, 32]) {
+    const levels = eqLevels(cols);
+    assert.equal(levels.length, cols);
+    assert.ok(levels.every((l) => Number.isInteger(l) && l >= 1 && l <= 5), String(levels));
+    assert.ok(new Set(levels).size >= 3, "not a flat line");
+  }
 });
 
 test("a video playing with no sound: ask for sound once per song, then say to tap the video", () => {
@@ -178,4 +218,16 @@ test("a video playing with no sound: ask for sound once per song, then say to ta
   assert.equal(soundStep({ muted: true, triedFor: "a", song: "a", triedAt: T, now: T + 2000 }), "hint");
   // the next song gets one try of its own
   assert.equal(soundStep({ muted: true, triedFor: "a", song: "b", triedAt: T, now: T + 60000 }), "unmute");
+});
+
+test("nothing of the old always-on pill is left, and the widget is built once and then updated", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const src = await readFile(new URL("../js/ui/radio.js", import.meta.url), "utf8");
+  const css = await readFile(new URL("../css/app.css", import.meta.url), "utf8");
+  assert.ok(!/is-idle/.test(src) && !/\.rdw\.is-idle/.test(css), "no silent pill");
+  assert.match(src, /if \(fresh\) widget = buildWidget\(\);/, "glancing again must not restart the animation");
+  assert.match(src, /if \(!next\.show\) \{ removeWidget\(\{ fade: true \}\); return; \}/, "when the music ends it leaves");
+  // the display is two layers of dots, the lit one cut a whole dot at a time
+  assert.match(css, /\.rdw-eq i::after \{[^}]*clip-path: inset\(calc\(\(5 - var\(--s, 2\)\) \* var\(--p\)\) 0 0 0\);/);
+  assert.match(css, /prefers-reduced-motion: reduce\) \{[\s\S]*?\.rdw-eq i::after, \.rdw-live::after, \.rdw\.is-beat \.rdw-dot \{ animation: none !important; \}/, "nothing dances for people who asked for less motion");
 });

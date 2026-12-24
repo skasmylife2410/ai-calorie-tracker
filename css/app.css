@@ -3739,29 +3739,88 @@ html[data-ai-dock] .bottom-safe-spacer { height: 204px; }
 .rd.is-dragging, .rdw.is-dragging { transition: none; cursor: grabbing; }
 .rd.is-gliding, .rdw.is-gliding { transition: left .3s cubic-bezier(.2,.8,.2,1), top .3s cubic-bezier(.2,.8,.2,1), opacity .25s ease; }
 
-/* not tuned in: a "Radio" pill, or a card with the song on air when the group has music */
-.rdw { position: fixed; z-index: 44; display: flex; background: #0A0A0A; color: #F2F2F2; box-shadow: 0 10px 30px rgba(0,0,0,.34), 0 0 0 1px rgba(255,255,255,.1);
-  opacity: 0; transform: scale(.94); transition: opacity .25s ease, transform .3s cubic-bezier(.2,.8,.2,1); touch-action: none; cursor: grab; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+/* shrunk in silence there is nothing to show: it steps away (still tuned in) until music returns */
+.rd.is-float.is-asleep { opacity: 0; transform: scale(.9); pointer-events: none; }
+
+/* Not tuned in, and only while the group has music on: a card arrives with the song and a dot
+   display dancing to it, then folds into one small dot against the side of the screen.
+   Always dark, in every theme: it is a little device sitting on the app. */
+.rdw { position: fixed; z-index: 44; width: 56px; height: 56px; border-radius: 28px; background: #0A0A0A; color: #F2F2F2;
+  box-shadow: 0 10px 30px rgba(0,0,0,.34), 0 0 0 1px rgba(255,255,255,.1);
+  opacity: 0; transform: translateX(28px) scale(.86); transform-origin: 100% 28px;
+  transition: opacity .22s ease, transform .42s cubic-bezier(.2,1.25,.3,1), width .36s cubic-bezier(.3,.7,.2,1), height .36s cubic-bezier(.3,.7,.2,1),
+    border-radius .36s cubic-bezier(.3,.7,.2,1), left .36s cubic-bezier(.3,.7,.2,1), top .36s cubic-bezier(.3,.7,.2,1);
+  touch-action: none; cursor: grab; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+.rdw.is-left { transform: translateX(-28px) scale(.86); transform-origin: 0 28px; }
 .rdw.is-in { opacity: 1; transform: none; }
-.rdw button { font: inherit; color: inherit; border: 0; background: none; }
+.rdw.is-leaving { opacity: 0; transform: scale(.7); transition: opacity .28s ease, transform .3s ease-in; pointer-events: none; }
+.rdw.is-card { border-radius: 24px; }
+.rdw button { font: inherit; color: inherit; border: 0; background: none; padding: 0; margin: 0; }
 .rdw button:focus-visible { outline: 2px solid #F2F2F2; outline-offset: 2px; }
-.rdw.is-idle { align-items: center; height: 46px; padding: 0 4px 0 6px; border-radius: 23px; }
-.rdw.is-idle .rdw-main { display: inline-flex; align-items: center; gap: 8px; height: 100%; padding: 0 6px 0 10px; }
-.rdw.is-idle .rdw-main b { font-size: 14.5px; font-weight: 600; }
-.rdw-x { flex: none; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; color: #A3A3A8 !important; }
-.rdw.is-on { flex-direction: column; width: 200px; border-radius: 18px; overflow: hidden; }
-.rdw.is-on .rdw-main { display: flex; flex-direction: column; align-items: stretch; padding: 0 0 10px; text-align: left; }
-.rdw-cover { position: relative; display: block; width: 100%; aspect-ratio: 16 / 9; background: #151515; }
-.rdw-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
-.rdw-chip { position: absolute; left: 8px; bottom: 8px; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 12px; background: rgba(10,10,10,.82); font-size: 12px; font-weight: 600; }
-.rdw-text { display: flex; flex-direction: column; gap: 1px; padding: 9px 12px 0; min-width: 0; }
-.rdw-text b { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rdw-text small { font-size: 12px; color: #A3A3A8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rdw-cta { display: flex; align-items: center; justify-content: center; gap: 7px; height: 36px; margin: 10px 10px 0; border-radius: 18px; background: #F2F2F2; color: #0A0A0A; font-size: 14px; font-weight: 600; }
-.rdw.is-on .rdw-x { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; background: rgba(10,10,10,.82); color: #F2F2F2 !important; }
+
+/* the card: pinned to the side the widget rests on, so folding eats it from the far edge */
+.rdw-clip { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; }
+.rdw-card { position: absolute; top: 0; right: 0; width: var(--card-w, 280px); height: 168px; padding: 12px; box-sizing: border-box; opacity: 0; transition: opacity .16s ease; }
+.rdw.is-left .rdw-card { right: auto; left: 0; }
+.rdw.is-card .rdw-clip { pointer-events: auto; }
+.rdw.is-card .rdw-card { opacity: 1; transition: opacity .24s ease .12s; }
+.rdw-main { display: flex; flex-direction: column; gap: 12px; width: 100%; height: 100%; text-align: left; cursor: inherit; }
+.rdw-head { display: flex; align-items: center; gap: 10px; min-width: 0; padding-right: 38px; }
+.rdw-art { flex: none; width: 48px; height: 48px; border-radius: 12px; object-fit: cover; background: #1D1D1D; pointer-events: none; }
+.rdw-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rdw-text b, .rdw-tag b { font-size: 15px; font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rdw-text small, .rdw-tag small { font-size: 12.5px; line-height: 1.25; color: #A3A3A8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rdw-x { position: absolute; top: 22px; right: 12px; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; background: #1D1D1D !important; color: #A3A3A8 !important; }
+.rdw-x::before { content: ""; position: absolute; inset: -8px; } /* a full-size target around a small button */
+.rdw-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.rdw-count { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 12.5px; color: #A3A3A8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rdw-count b { font-family: "Doto", var(--sc-font-rounded); font-weight: 900; font-size: 15px; color: #F2F2F2; font-variant-numeric: tabular-nums; }
+.rdw-cta { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 16px 0 13px; border-radius: 18px; background: #F2F2F2; color: #0A0A0A; font-size: 14px; font-weight: 600; }
+
+/* the dot display: columns of five dots. Lit dots are a second layer cut off from the top, a
+   whole dot at a time, so a column rises and falls like an equaliser made of lamps. */
+.rdw-eq { --p: 8px; --dot: 4px; display: flex; justify-content: space-between; height: calc(var(--p) * 4 + var(--dot)); }
+.rdw-eq.is-small { --p: 7px; width: calc(var(--p) * 4 + var(--dot)); }
+.rdw-eq i { position: relative; flex: none; width: var(--dot); height: 100%;
+  background: radial-gradient(circle at 50% calc(var(--dot) / 2), #2E2E30 calc(var(--dot) / 2 - .2px), transparent calc(var(--dot) / 2)) 0 0 / var(--dot) var(--p) repeat-y; }
+.rdw-eq i::after { content: ""; position: absolute; inset: 0;
+  background: radial-gradient(circle at 50% calc(var(--dot) / 2), #F2F2F2 calc(var(--dot) / 2 - .2px), transparent calc(var(--dot) / 2)) 0 0 / var(--dot) var(--p) repeat-y;
+  clip-path: inset(calc((5 - var(--s, 2)) * var(--p)) 0 0 0);
+  animation: rdw-light .2s ease both calc(var(--i) * 14ms), var(--eq) var(--d, 1.2s) steps(1, end) infinite var(--o, 0s); }
+.rdw-eq i.eq-a { --eq: rdw-eq-a; } .rdw-eq i.eq-b { --eq: rdw-eq-b; } .rdw-eq i.eq-c { --eq: rdw-eq-c; } .rdw-eq i.eq-d { --eq: rdw-eq-d; }
+/* queued but not started, or on its way out: the lamps hold still, low */
+.rdw.is-waiting .rdw-eq i::after, .rdw.is-leaving .rdw-eq i::after { animation: none; clip-path: inset(calc(4 * var(--p)) 0 0 0); }
+.rdw.is-leaving .rdw-eq i::after { opacity: 0; transition: opacity .2s ease; }
+/* only the display on screen runs: the card's while it is a card, the dot's while it is a dot */
+.rdw.is-dot .rdw-card .rdw-eq i::after, .rdw.is-card .rdw-dot .rdw-eq i::after { animation-play-state: paused; }
+@keyframes rdw-light { from { opacity: 0; } to { opacity: 1; } }
+@keyframes rdw-eq-a { 0%, 100% { clip-path: inset(calc(4 * var(--p)) 0 0 0); } 18% { clip-path: inset(calc(1 * var(--p)) 0 0 0); } 36% { clip-path: inset(calc(3 * var(--p)) 0 0 0); } 54% { clip-path: inset(0 0 0 0); } 72% { clip-path: inset(calc(2 * var(--p)) 0 0 0); } 88% { clip-path: inset(calc(3 * var(--p)) 0 0 0); } }
+@keyframes rdw-eq-b { 0%, 100% { clip-path: inset(calc(2 * var(--p)) 0 0 0); } 16% { clip-path: inset(calc(3 * var(--p)) 0 0 0); } 34% { clip-path: inset(calc(1 * var(--p)) 0 0 0); } 50% { clip-path: inset(calc(4 * var(--p)) 0 0 0); } 68% { clip-path: inset(calc(2 * var(--p)) 0 0 0); } 84% { clip-path: inset(0 0 0 0); } }
+@keyframes rdw-eq-c { 0%, 100% { clip-path: inset(calc(3 * var(--p)) 0 0 0); } 22% { clip-path: inset(calc(2 * var(--p)) 0 0 0); } 40% { clip-path: inset(calc(4 * var(--p)) 0 0 0); } 58% { clip-path: inset(calc(1 * var(--p)) 0 0 0); } 76% { clip-path: inset(calc(3 * var(--p)) 0 0 0); } }
+@keyframes rdw-eq-d { 0%, 100% { clip-path: inset(calc(1 * var(--p)) 0 0 0); } 14% { clip-path: inset(calc(3 * var(--p)) 0 0 0); } 30% { clip-path: inset(calc(2 * var(--p)) 0 0 0); } 48% { clip-path: inset(calc(4 * var(--p)) 0 0 0); } 64% { clip-path: inset(0 0 0 0); } 82% { clip-path: inset(calc(2 * var(--p)) 0 0 0); } }
+
+/* the dot it rests as */
+.rdw-dot { position: absolute; top: 0; right: 0; width: 56px; height: 56px; display: grid; place-items: center; border-radius: 50%; opacity: 0; pointer-events: none; cursor: inherit; transition: opacity .16s ease; }
+.rdw.is-left .rdw-dot { right: auto; left: 0; }
+.rdw.is-dot .rdw-dot { opacity: 1; pointer-events: auto; transition: opacity .22s ease .14s; }
+.rdw-live { position: absolute; top: 3px; right: 3px; width: 10px; height: 10px; border-radius: 50%; background: #FF3B30; box-shadow: 0 0 0 2px #0A0A0A; }
+.rdw-live::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: #FF3B30; animation: live-ring 1.6s ease-out infinite; }
+.rdw.is-waiting .rdw-live { background: #5C5C60; }
+.rdw.is-waiting .rdw-live::after { display: none; }
+.rdw.is-beat .rdw-dot { animation: rdw-beat .5s cubic-bezier(.3,.7,.2,1); }
+@keyframes rdw-beat { 35% { transform: scale(1.12); } }
+/* a new song while it rests: its name slides out from under the dot for a moment */
+.rdw-tag { position: absolute; top: 4px; right: 22px; height: 48px; max-width: min(232px, calc(100vw - 96px)); box-sizing: border-box; padding: 0 44px 0 16px; display: flex; flex-direction: column; justify-content: center; gap: 1px;
+  border-radius: 24px; background: #0A0A0A; box-shadow: 0 6px 20px rgba(0,0,0,.28), 0 0 0 1px rgba(255,255,255,.1);
+  opacity: 0; transform: translateX(18px) scale(.94); transform-origin: 100% 50%; pointer-events: none; transition: opacity .2s ease, transform .3s cubic-bezier(.3,.7,.2,1); }
+.rdw.is-left .rdw-tag { right: auto; left: 22px; padding: 0 16px 0 44px; transform: translateX(-18px) scale(.94); transform-origin: 0 50%; }
+.rdw-tag b { font-size: 13.5px; } .rdw-tag small { font-size: 11.5px; }
+.rdw.is-dot.has-tag .rdw-tag { opacity: 1; transform: none; pointer-events: auto; }
 /* neither covers a sheet (they're under it) or a full-screen camera or live */
 body:has(.fullscreen-cover.visible) .rd.is-float, body:has(.fullscreen-cover.visible) .rdw { opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) {
   .rd-air-dot::after, .rd-now.is-new .rd-title, .rd-now.is-new .rd-by { animation: none; }
-  .rd, .rd-dots i, .rdw, .rd.is-gliding, .rdw.is-gliding { transition: none; }
+  .rd, .rd-dots i, .rdw, .rd.is-gliding, .rdw.is-gliding, .rdw-card, .rdw-dot, .rdw-tag { transition: none !important; }
+  /* nothing dances: the display shows a still wave, and the light doesn't pulse */
+  .rdw-eq i::after, .rdw-live::after, .rdw.is-beat .rdw-dot { animation: none !important; }
 }

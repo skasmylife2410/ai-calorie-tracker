@@ -8,9 +8,11 @@
 // signed in to YouTube in this browser gets no ads) and Spotify's permission screen.
 //
 // The radio isn't a card in a tab: it floats over the whole app, where it can be dragged to
-// either side and closed. Not tuned in, it's a small "Radio" pill, or a card with the song on
-// air when your group has music; tuned in, it's the radio itself: full screen, or shrunk to a
-// floating player, so the music carries on while you log a meal or look at Us. The YouTube
+// either side and closed, and only while there is music. Not tuned in and your group has music
+// on, a card arrives with the song and a dot display dancing to it, then folds into one small
+// dot; in silence nothing floats (the way in is the Radio link on Us). Tuned in, it's the radio
+// itself: full screen, or shrunk to a floating player, so the music carries on while you log a
+// meal or look at Us (shrunk, it steps away in silence and returns with the music). The YouTube
 // player never moves in the page (moving an iframe restarts it); only CSS and its position do.
 // Outside Boca0 (phone locked, another app) phones stop a YouTube player: only Spotify carries on.
 
@@ -133,17 +135,34 @@ const EDGE = 12;            // px from the side it rests against
 const TOP_CLEAR = 56;       // it stays below the status bar…
 const BOTTOM_CLEAR = 112;   // …and above the tab bar
 const DEFAULT_POS = Object.freeze({ right: true, y: 0.78 }); // low on the right, clear of the bars at the bottom
-// The small "Radio" pill shown while nobody has music on rests higher: at 0.78 it sat on top of
-// Home's water buttons (and on other controls on smaller phones). Measured over four phone sizes,
-// two languages and every tab, 0.36 is the height where it covers the fewest things to tap.
-const PILL_Y = 0.36;
-const PILL_MAX_H = 80; // taller than this is the card with a cover, which keeps the low spot
+// While the group has music on and you're not tuned in, the radio is a small dot against the side
+// of the screen. It arrives as a card and folds into the dot, which rests higher than the
+// floating player does: measured over four phone sizes, two languages and every tab, this is the
+// height where a dot this size covers the fewest things to tap.
+export const DOT = Object.freeze({ w: 56, h: 56 });
+export const CARD = Object.freeze({ w: 280, h: 168 });
+const DOT_Y = 0.36;
+const FOLD_MS = 8000;       // the card steps back into the dot after this long untouched
+const TAG_MS = 3200;        // how long the dot shows a new song's name
+const EQ_ROWS = 5;
 
 /** Where a widget `size` big rests for a remembered position ({ right, y: 0–1 }) on a `view` screen. */
 export function placeWidget(pos, size, view) {
   const travel = Math.max(0, view.h - BOTTOM_CLEAR - TOP_CLEAR - size.h);
-  const y = Math.min(1, Math.max(0, Number(pos?.y ?? (size.h <= PILL_MAX_H ? PILL_Y : DEFAULT_POS.y))));
+  const y = Math.min(1, Math.max(0, Number(pos?.y ?? (size.h <= DOT.h ? DOT_Y : DEFAULT_POS.y))));
   return { left: pos?.right === false ? EDGE : Math.max(EDGE, view.w - size.w - EDGE), top: TOP_CLEAR + travel * y };
+}
+
+/**
+ * Where the card opens for a dot resting at `pos`: against the same side, its top where the
+ * dot's top is (so it unfolds from the dot and folds back into it), moved up only as far as it
+ * takes to stay above the tab bar. On a narrow phone the card is as wide as fits.
+ */
+export function placeCard(pos, view, card = CARD) {
+  const dot = placeWidget(pos, DOT, view);
+  const w = Math.min(card.w, Math.max(DOT.w, view.w - EDGE * 2));
+  const top = Math.max(TOP_CLEAR, Math.min(dot.top, view.h - BOTTOM_CLEAR - card.h));
+  return { left: pos?.right === false ? EDGE : Math.max(EDGE, view.w - w - EDGE), top, w, h: card.h };
 }
 
 /** What to remember for a widget let go at (left, top): the nearer side, and how far down it was. */
@@ -153,14 +172,30 @@ export function snapWidget(at, size, view) {
 }
 
 /**
- * Whether the floating radio shows, from how it was closed ("on" | "silent" | null) and what the
- * radio is doing now. Closed while silent, it's back when music comes on; closed with music on,
- * it stays away for that music and is back the next time some starts.
+ * Whether the floating radio shows. Only while there is music ("on"): in silence nothing floats,
+ * and the way in is the Radio link on Us. Closed by hand while music was on (`closedIn` "on"), it
+ * stays away for that music; the silence that follows clears that, so the next music shows it again.
  */
 export function widgetShows(closedIn, mode) {
-  if (closedIn === "silent" && mode === "on") return { show: true, closedIn: null };
-  if (closedIn === "on" && mode === "silent") return { show: false, closedIn: "silent" };
-  return { show: !closedIn, closedIn: closedIn ?? null };
+  if (mode !== "on") return { show: false, closedIn: null };
+  return { show: closedIn !== "on", closedIn: closedIn === "on" ? "on" : null };
+}
+
+/**
+ * What a tuned-in radio that has been shrunk does about silence. The small player is only there
+ * while there is music: a moment after the last song ends it steps away ("sleep") but stays tuned
+ * in, so the next song someone adds starts by itself; after a long silence it leaves ("leave").
+ */
+export const QUIET_GRACE_MS = 3000;
+export const QUIET_LEAVE_MS = 10 * 60 * 1000;
+export function quietStep({ float, quietFor }) {
+  if (!float || quietFor === null || quietFor < QUIET_GRACE_MS) return "show";
+  return quietFor >= QUIET_LEAVE_MS ? "leave" : "sleep";
+}
+
+/** The levels (1–5 dots) a still dot display shows, column by column: a frozen wave. */
+export function eqLevels(cols, rows = EQ_ROWS, seed = 1.3) {
+  return Array.from({ length: cols }, (_, c) => Math.max(1, Math.min(rows, Math.round((Math.sin(c * 0.55 + seed) * 0.5 + 0.5) * (Math.sin(c * 1.7 + seed * 2.3) * 0.35 + 0.65) * rows + 0.6))));
 }
 
 function savedPos() {
@@ -174,11 +209,23 @@ const viewNow = () => ({ w: globalThis.innerWidth, h: globalThis.innerHeight });
 
 /** Puts `el` where it rests (gliding there after a drag). */
 function rest(el, { glide = false } = {}) {
-  const r = el.getBoundingClientRect();
-  const { left, top } = placeWidget(savedPos(), { w: r.width, h: r.height }, viewNow());
+  const pos = savedPos();
+  let at;
+  if (el.classList.contains("rdw")) {
+    // the dot, or the card that unfolds from it: sized here, so folding is one move
+    const card = el.classList.contains("is-card");
+    at = card ? placeCard(pos, viewNow()) : { ...placeWidget(pos, DOT, viewNow()), w: DOT.w, h: DOT.h };
+    el.style.width = `${Math.round(at.w)}px`;
+    el.style.height = `${Math.round(at.h)}px`;
+    el.style.setProperty("--card-w", `${Math.round(placeCard(pos, viewNow()).w)}px`);
+    el.classList.toggle("is-left", pos?.right === false);
+  } else {
+    const r = el.getBoundingClientRect();
+    at = placeWidget(pos, { w: r.width, h: r.height }, viewNow());
+  }
   el.classList.toggle("is-gliding", glide);
-  el.style.left = `${Math.round(left)}px`;
-  el.style.top = `${Math.round(top)}px`;
+  el.style.left = `${Math.round(at.left)}px`;
+  el.style.top = `${Math.round(at.top)}px`;
   if (glide) setTimeout(() => el.classList.remove("is-gliding"), 320);
 }
 
@@ -212,7 +259,9 @@ function makeMovable(el, { handle = el, enabled = () => true } = {}) {
     if (!moved) return;
     el.classList.remove("is-dragging");
     const r = el.getBoundingClientRect();
-    try { localStorage.setItem(POS_KEY, JSON.stringify(snapWidget({ left: r.left, top: r.top }, { w, h }, viewNow()))); } catch { /* private mode */ }
+    // the dot and its card remember the dot's place: the card opens from wherever the dot is
+    const as = el.classList.contains("rdw") ? DOT : { w, h };
+    try { localStorage.setItem(POS_KEY, JSON.stringify(snapWidget({ left: r.left + (w - as.w) / 2, top: r.top }, as, viewNow()))); } catch { /* private mode */ }
     rest(el, { glide: true });
     // letting go isn't a tap on whatever is under the finger
     el.dataset.dragged = "1";
@@ -224,10 +273,13 @@ function makeMovable(el, { handle = el, enabled = () => true } = {}) {
 }
 
 let glance = null;       // the last answer to "what's on my group's radio"
-let widget = null;       // what floats while you're not tuned in
-let dismissed = null;    // "on" | "silent": closed while the radio was in that state (forgotten when the app restarts)
+let widget = null;       // what floats while you're not tuned in: a card, then a dot
+let dismissed = null;    // "on": closed by hand while there was music (forgotten at the next silence, and when the app restarts)
 let watching = false;
 let pendingOpen = false;
+let foldTimer = null;
+let tagTimer = null;
+let widgetSong;          // the song the widget last showed, to notice a new one
 
 /** Opens the radio as soon as the app knows the group (from a notification, or back from Spotify). */
 export function requestRadioOpen() {
@@ -236,7 +288,7 @@ export function requestRadioOpen() {
   if (watching) checkRadio();
 }
 
-/** Brings the radio back after it was closed, and opens it (the round button on Nosotros). */
+/** Opens the radio from the Radio link on Nosotros: the way in while there is no music. */
 export function showRadio(group) {
   dismissed = null;
   if (group?.id) openRadio({ group });
@@ -266,9 +318,85 @@ async function checkRadio() {
   drawWidget();
 }
 
-function removeWidget() {
-  widget?.remove();
+function removeWidget({ fade = false } = {}) {
+  const el = widget;
   widget = null;
+  widgetSong = undefined;
+  clearTimeout(foldTimer);
+  clearTimeout(tagTimer);
+  if (!el) return;
+  if (!fade) { el.remove(); return; }
+  // the music is over (or they closed it): the display goes dark and it's gone
+  el.classList.add("is-leaving");
+  el.classList.remove("is-in");
+  setTimeout(() => el.remove(), 320);
+}
+
+/** A dot display: `cols` columns of five dots, each column dancing at its own pace. */
+function eqHtml(cols) {
+  const still = eqLevels(cols);
+  return Array.from({ length: cols }, (_, c) => {
+    // a different pattern, pace and starting point per column, the same every time
+    const kind = "abcd"[(c * 7 + 3) % 4];
+    const pace = 900 + ((c * 37) % 9) * 100;
+    return `<i class="eq-${kind}" style="--i:${c};--s:${still[c]};--d:${pace}ms;--o:-${(c * 173) % pace}ms"></i>`;
+  }).join("");
+}
+
+function foldSoon() {
+  clearTimeout(foldTimer);
+  foldTimer = setTimeout(() => setFolded(true), FOLD_MS);
+}
+
+/** The card steps back into the dot, or the dot opens into the card. */
+function setFolded(folded) {
+  if (!widget) return;
+  clearTimeout(foldTimer);
+  clearTimeout(tagTimer);
+  widget.classList.remove("has-tag");
+  widget.classList.toggle("is-dot", folded);
+  widget.classList.toggle("is-card", !folded);
+  rest(widget);
+  if (!folded) foldSoon();
+}
+
+function buildWidget() {
+  const el = document.createElement("div");
+  el.className = "rdw is-card";
+  el.innerHTML = `
+    <div class="rdw-clip">
+      <div class="rdw-card">
+        <button type="button" class="rdw-main" data-rdw-open>
+          <span class="rdw-head">
+            <img class="rdw-art" data-rdw-art alt="" draggable="false" />
+            <span class="rdw-text"><b data-rdw-title></b><small data-rdw-by></small></span>
+          </span>
+          <span class="rdw-eq" aria-hidden="true">${eqHtml(32)}</span>
+          <span class="rdw-foot">
+            <span class="rdw-count" data-rdw-count></span>
+            <span class="rdw-cta">${icon("speaker", { size: 15 })}${t("radio.tuneIn")}</span>
+          </span>
+        </button>
+        <button type="button" class="rdw-x" data-rdw-x aria-label="${esc(t("radio.hide"))}">${icon("xmark", { size: 12 })}</button>
+      </div>
+    </div>
+    <span class="rdw-tag" aria-hidden="true"><b data-rdw-tag-title></b><small data-rdw-tag-by></small></span>
+    <button type="button" class="rdw-dot" data-rdw-unfold>
+      <span class="rdw-eq is-small" aria-hidden="true">${eqHtml(5)}</span>
+      <i class="rdw-live" aria-hidden="true"></i>
+    </button>`;
+  document.body.appendChild(el);
+  makeMovable(el);
+  el.addEventListener("pointerdown", () => { if (el.classList.contains("is-card")) foldSoon(); });
+  el.addEventListener("click", (e) => {
+    if (e.target.closest("[data-rdw-x]")) { dismissed = "on"; removeWidget({ fade: true }); return; }
+    if (e.target.closest("[data-rdw-unfold]") || e.target.closest(".rdw-tag")) { setFolded(false); return; }
+    if (e.target.closest("[data-rdw-open]") && glance?.group) openRadio({ group: glance.group });
+  });
+  // a cover YouTube doesn't have is simply not shown (the dark tile stays)
+  el.querySelector("[data-rdw-art]").addEventListener("error", (e) => { e.target.style.visibility = "hidden"; });
+  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add("is-in")));
+  return el;
 }
 
 function drawWidget() {
@@ -276,38 +404,40 @@ function drawWidget() {
   const on = Boolean(glance.current || glance.queue.length);
   const next = widgetShows(dismissed, on ? "on" : "silent");
   dismissed = next.closedIn;
-  if (!next.show) { removeWidget(); return; }
-  if (!widget) {
-    widget = document.createElement("div");
-    document.body.appendChild(widget);
-    makeMovable(widget);
-    widget.addEventListener("click", (e) => {
-      if (e.target.closest("[data-rdw-x]")) {
-        dismissed = glance?.current || glance?.queue.length ? "on" : "silent";
-        removeWidget();
-      } else if (e.target.closest("[data-rdw-open]") && glance?.group) openRadio({ group: glance.group });
-    });
-    const el = widget;
-    requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add("is-in")));
-  }
-  const shown = widget.classList.contains("is-in");
-  widget.className = `rdw ${on ? "is-on" : "is-idle"}${shown ? " is-in" : ""}`;
-  const track = glance.current ?? glance.queue[0] ?? null;
-  const song = track ? songOf(track.title, track.channel) : null;
+  if (!next.show) { removeWidget({ fade: true }); return; }
+  const fresh = !widget;
+  if (fresh) widget = buildWidget();
+  const track = glance.current ?? glance.queue[0];
+  const song = songOf(track.title, track.channel);
+  const by = [song.artist, track.byName ? t("radio.addedBy", { name: track.byName }) : ""].filter(Boolean).join(" · ") || t("radio.title");
   const n = glance.listeners.length;
-  setHtml(widget, on ? `
-    <button type="button" class="rdw-main" data-rdw-open aria-label="${esc(`${t("radio.tuneIn")}: ${[song.name, song.artist].filter(Boolean).join(", ")}`)}">
-      <span class="rdw-cover">
-        <img src="${esc(thumbOf(track.yt))}" alt="" draggable="false" />
-        <span class="rdw-chip">${glance.current ? `<i class="lv-dot" aria-hidden="true"></i>${t("radio.onAir")}` : t("radio.waitingShort")}${n ? ` · ${n}` : ""}</span>
-      </span>
-      <span class="rdw-text"><b>${esc(song.name)}</b><small>${esc(song.artist || t("radio.title"))}</small></span>
-      <span class="rdw-cta">${icon("speaker", { size: 15 })}${t("radio.tuneIn")}</span>
-    </button>
-    <button type="button" class="rdw-x" data-rdw-x aria-label="${t("radio.hide")}">${icon("xmark", { size: 13 })}</button>` : `
-    <button type="button" class="rdw-main" data-rdw-open>${icon("speaker", { size: 17 })}<b>${t("radio.title")}</b></button>
-    <button type="button" class="rdw-x" data-rdw-x aria-label="${t("radio.hide")}">${icon("xmark", { size: 13 })}</button>`);
+  const $ = (sel) => widget.querySelector(sel);
+  widget.classList.toggle("is-waiting", !glance.current); // queued, not started: the display holds still
+  $("[data-rdw-title]").textContent = song.name;
+  $("[data-rdw-by]").textContent = by;
+  $("[data-rdw-tag-title]").textContent = song.name;
+  $("[data-rdw-tag-by]").textContent = by;
+  const art = $("[data-rdw-art]");
+  if (art.dataset.yt !== track.yt) { art.dataset.yt = track.yt; art.style.visibility = ""; art.src = thumbOf(track.yt); }
+  // the red light says "on air"; beside it, how many are listening (a dot-matrix number)
+  setHtml($("[data-rdw-count]"), !glance.current ? esc(t("radio.waitingShort"))
+    : `<i class="lv-dot" aria-hidden="true"></i>${n > 0 ? esc(t("radio.listening", { n })).replace(String(n), `<b>${n}</b>`) : esc(t("radio.onAir"))}`);
+  const label = `${t("radio.title")}: ${[song.name, song.artist].filter(Boolean).join(", ")}`;
+  $("[data-rdw-open]").setAttribute("aria-label", `${t("radio.tuneIn")}: ${[song.name, song.artist].filter(Boolean).join(", ")}`);
+  $("[data-rdw-unfold]").setAttribute("aria-label", label);
+
+  const before = widgetSong;
+  widgetSong = track.id;
+  if (fresh) { rest(widget); foldSoon(); return; }
   rest(widget);
+  if (before !== undefined && before !== track.id && widget.classList.contains("is-dot")) {
+    // a new song while it rests: the dot beats once and says its name for a moment
+    widget.classList.remove("is-beat", "has-tag");
+    void widget.offsetWidth;
+    widget.classList.add("is-beat", "has-tag");
+    clearTimeout(tagTimer);
+    tagTimer = setTimeout(() => widget?.classList.remove("has-tag", "is-beat"), TAG_MS);
+  }
 }
 
 // --- the radio itself -------------------------------------------------------------------------
@@ -402,6 +532,7 @@ export function openRadio({ group }) {
     view: "main", searchQ: "", results: [], searchError: "", adding: null,
     shownId: undefined, dotsLit: -1, artFor: null,
     unmuteFor: null, unmuteAt: 0, hint: null,
+    quietSince: null, // when the music ran out (no song on, none waiting)
     leaveBack: enterLayer(() => setFloat(true)), // it opens full screen: Back shrinks it
   };
   requestAnimationFrame(() => root.classList.add("is-in"));
@@ -521,6 +652,7 @@ function setFloat(float) {
   // full screen, the phone's Back button shrinks it to the small player (the music goes on)
   R.leaveBack?.();
   R.leaveBack = float ? null : enterLayer(() => setFloat(true));
+  settleQuiet(); // shrunk in silence, there is nothing to show
 }
 
 /** Leaving by your own hand: while the music is still on, the invitation to tune in stays away. */
@@ -543,7 +675,7 @@ export function closeRadio() {
   r.root.classList.remove("is-in");
   setTimeout(() => r.root.remove(), 280);
   api({ op: "radioLeave", group: r.group.id });
-  // what floats goes back to the pill or the card (unless they just closed it)
+  // with music still on, the dot is back (unless they just closed it); in silence nothing floats
   glance = { ...r.state, group: r.group, listeners: r.state.listeners.filter((l) => l.username !== myName()) };
   setTimeout(drawWidget, 300);
 }
@@ -578,6 +710,18 @@ function tick() {
   }
   drawClock();
   if (R.source === "youtube") syncYouTube();
+  settleQuiet();
+}
+
+/**
+ * Shrunk, the radio is only on screen while there is music: in silence it steps away but stays
+ * tuned in, so a song someone adds starts by itself, and after a long silence it leaves.
+ */
+function settleQuiet() {
+  if (!R) return;
+  const step = quietStep({ float: R.root.classList.contains("is-float"), quietFor: R.quietSince === null ? null : Date.now() - R.quietSince });
+  if (step === "leave") { closeRadio(); return; }
+  R.root.classList.toggle("is-asleep", step === "sleep");
 }
 
 function play() {
@@ -910,6 +1054,8 @@ function draw() {
   const $ = (sel) => R.root.querySelector(sel);
   R.root.classList.toggle("is-silent", !cur);
   R.root.classList.toggle("is-spotify", R.source === "spotify");
+  if (cur || queue.length) R.quietSince = null;
+  else if (R.quietSince === null) R.quietSince = Date.now();
 
   // the one moment that moves: a new song's name comes in
   const id = cur?.id ?? null;
