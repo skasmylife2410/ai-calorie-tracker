@@ -6,7 +6,7 @@
 // waits on the network and the page always matches its files; a new deploy arrives with the new
 // worker (js/updater.js reloads onto it). Other pages (privacy, us.html) are network-first.
 
-const CACHE_VERSION = "snapcal-v139";
+const CACHE_VERSION = "snapcal-v140";
 const STALL_MS = 3000; // how long a page or file may wait on the network before the cached copy is used
 const STALLED_FOR_MS = 30000; // after one stall, cached files are served at once for this long
 let stalledUntil = 0;
@@ -81,6 +81,7 @@ const APP_SHELL = [
   "/js/ui/login.js",
   "/js/ui/google-login.js",
   "/js/ui/apk-update.js",
+  "/js/ui/radio-viz.js",
   "/js/ui/radio.js",
   "/js/ui/radio-spotify.js",
   "/js/ui/mark.js",
@@ -133,6 +134,7 @@ const APP_SHELL = [
   "/js/ui/voice.js",
   "/js/ui/voice-note.js",
   "/js/ui/context-note.js",
+  "/js/ui/live-lens.js",
   "/js/ui/live.js",
   "/js/ui/plans.js",
   "/js/ui/exercise-info.js",

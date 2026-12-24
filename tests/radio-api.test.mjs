@@ -54,7 +54,9 @@ globalThis.fetch = async (url, opts = {}) => {
     const among = u.searchParams.get("group_id")?.startsWith("in.(") ? u.searchParams.get("group_id").slice(4, -1).split(",").map((g) => g.replace(/"/g, "")) : null;
     const match = (t) => (eq(u, "id") === undefined || t.id === eq(u, "id")) && (among ? among.includes(t.group_id) : eq(u, "group_id") === undefined || t.group_id === eq(u, "group_id"))
       && (u.searchParams.get("ended_at") !== "is.null" || !t.ended_at) && (u.searchParams.get("started_at") !== "is.null" || !t.started_at)
-      && (u.searchParams.get("duration_s") !== "is.null" || !t.duration_s);
+      && (u.searchParams.get("duration_s") !== "is.null" || !t.duration_s)
+      && (u.searchParams.get("paused_at") !== "is.null" || !t.paused_at)
+      && (!u.searchParams.get("paused_at")?.startsWith("eq.") || t.paused_at === eq(u, "paused_at"));
     if (method === "POST") { TRACKS.push(...JSON.parse(opts.body).map((t) => ({ started_at: null, ended_at: null, ...t }))); return json([]); }
     if (method === "PATCH") { const p = JSON.parse(opts.body); TRACKS = TRACKS.map((t) => (match(t) ? { ...t, ...p } : t)); return json([]); }
     if (method === "DELETE") { TRACKS = TRACKS.filter((t) => !match(t)); return json([]); }
@@ -63,7 +65,7 @@ globalThis.fetch = async (url, opts = {}) => {
   return json([]);
 };
 
-const { handleRadio } = await import("../api/_radio.js");
+const { handleRadio, stationAt, resumedStart, frontPlace, PAUSE_MAX_MS } = await import("../api/_radio.js");
 const link = (id) => `https://youtu.be/${id}`;
 
 test("only members of the group can see or add to its radio", async () => {
@@ -146,4 +148,86 @@ test("the floating radio asks without a group: the one with music on, else the f
   const none = await handleRadio("radio", "stranger", {});
   assert.equal(none.ok, true);
   assert.equal(none.group, null);
+});
+
+test("a paused song stands still for everyone, and resumes at the same second", async () => {
+  // the clock: paused 60 s into a 200 s song
+  const T = Date.parse("2026-12-24T10:00:00Z");
+  const song = { id: "a", added_at: "2026-12-24T09:00:00Z", started_at: new Date(T).toISOString(), duration_s: 200, paused_at: new Date(T + 60000).toISOString(), paused_by: "ana" };
+  const next = { id: "b", added_at: "2026-12-24T09:01:00Z", started_at: null, duration_s: 200 };
+  // ten minutes later it is still the song on air: it has not run out, and the next has not started
+  let st = stationAt([song, next], T + 10 * 60000, { listening: true });
+  assert.equal(st.current.id, "a");
+  assert.deepEqual(st.changes, []);
+  assert.deepEqual(st.queue.map((t) => t.id), ["b"]);
+  // resumed after a 10-minute pause: it is 60 s in again, not 11 minutes in
+  const start = resumedStart(song.started_at, song.paused_at, T + 10 * 60000 + 60000);
+  assert.equal(Date.parse(start), T + 10 * 60000, "started_at moves forward by the length of the pause");
+  // left paused too long, it is over and the queue moves on
+  st = stationAt([song, next], T + 60000 + PAUSE_MAX_MS + 1, { listening: true });
+  assert.equal(st.current.id, "b");
+  assert.ok(st.changes.some((c) => c.id === "a" && c.ended_at));
+
+  // through the API: anyone in the group pauses and resumes; a stranger can't
+  TRACKS = []; LISTENERS = [];
+  await handleRadio("radioAdd", "ana", { group: "family", url: link("aaaaaaaaaaa") });
+  const on = await handleRadio("radio", "ana", { group: "family", listening: true });
+  assert.equal(on.current.pausedAt, undefined);
+  assert.equal((await handleRadio("radioPause", "stranger", { id: on.current.id })).errorType, "notPlaying");
+  assert.equal((await handleRadio("radioPause", "luis", { id: on.current.id })).ok, true);
+  const paused = await handleRadio("radio", "ana", { group: "family", listening: true });
+  assert.ok(paused.current.pausedAt >= paused.current.startedAt);
+  assert.equal(paused.current.pausedBy, "luis");
+  // pausing twice doesn't move the moment it was paused
+  const at = TRACKS[0].paused_at;
+  await handleRadio("radioPause", "ana", { id: on.current.id });
+  assert.equal(TRACKS[0].paused_at, at);
+  assert.equal((await handleRadio("radioResume", "ana", { id: on.current.id })).ok, true);
+  const again = await handleRadio("radio", "luis", { group: "family", listening: true });
+  assert.equal(again.current.pausedAt, undefined);
+  assert.ok(again.current.startedAt >= on.current.startedAt, "its start only ever moves forward");
+  // a song that isn't on air can't be paused
+  await handleRadio("radioAdd", "luis", { group: "family", url: link("bbbbbbbbbbb") });
+  assert.equal((await handleRadio("radioPause", "ana", { id: TRACKS[1].id })).errorType, "notPlaying");
+});
+
+test("a waiting song can be moved up to play next, or started now in place of the one on air", async () => {
+  // moved to the front, it still never jumps ahead of the song that is playing
+  const playing = { id: "p", added_at: "2026-12-24T09:00:00Z", started_at: "2026-12-24T10:00:00Z", duration_s: 300 };
+  const w1 = { id: "w1", added_at: "2026-12-24T09:01:00Z", started_at: null };
+  const w2 = { id: "w2", added_at: "2026-12-24T09:02:00Z", started_at: null };
+  const w3 = { id: "w3", added_at: "2026-12-24T09:03:00Z", started_at: null, sort_at: frontPlace([w1, w2]) };
+  const st = stationAt([w1, w2, w3, playing], Date.parse("2026-12-24T10:01:00Z"), { listening: true });
+  assert.equal(st.current.id, "p");
+  assert.deepEqual(st.queue.map((t) => t.id), ["w3", "w1", "w2"]);
+  assert.deepEqual(st.changes, [], "nothing else starts while a song is on air");
+
+  TRACKS = []; LISTENERS = [];
+  for (const id of ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "ddddddddddd"]) await handleRadio("radioAdd", id < "c" ? "ana" : "luis", { group: "family", url: link(id) });
+  let now = await handleRadio("radio", "ana", { group: "family", listening: true });
+  assert.equal(now.current.yt, "aaaaaaaaaaa");
+  assert.deepEqual(now.queue.map((t) => t.yt), ["bbbbbbbbbbb", "ccccccccccc", "ddddddddddd"]);
+  // anyone in the group may pick what's next, not only who added it
+  const last = now.queue[2].id;
+  assert.equal((await handleRadio("radioNext", "stranger", { id: last })).errorType, "notFound");
+  assert.equal((await handleRadio("radioNext", "ana", { id: last })).ok, true);
+  now = await handleRadio("radio", "ana", { group: "family", listening: true });
+  assert.equal(now.current.yt, "aaaaaaaaaaa", "the song on air carries on");
+  assert.deepEqual(now.queue.map((t) => t.yt), ["ddddddddddd", "bbbbbbbbbbb", "ccccccccccc"]);
+  // play now: the one on air gives way, the chosen one starts, the rest keep their order
+  const pick = now.queue[2].id; // ccccccccccc
+  assert.equal((await handleRadio("radioPlayNow", "luis", { id: pick })).ok, true);
+  now = await handleRadio("radio", "luis", { group: "family", listening: true });
+  assert.equal(now.current.yt, "ccccccccccc");
+  assert.ok(Math.abs(now.current.startedAt - now.now) < 2000, "it starts from its beginning");
+  assert.deepEqual(now.queue.map((t) => t.yt), ["ddddddddddd", "bbbbbbbbbbb"]);
+  assert.equal(TRACKS.find((t) => t.yt === "aaaaaaaaaaa").skipped_by, "luis");
+  // the song on air can't be "played now" again
+  assert.equal((await handleRadio("radioPlayNow", "ana", { id: now.current.id })).errorType, "playing");
+  // play now also works while the radio is paused: the paused song gives way
+  await handleRadio("radioPause", "ana", { id: now.current.id });
+  await handleRadio("radioPlayNow", "ana", { id: now.queue[0].id });
+  now = await handleRadio("radio", "ana", { group: "family", listening: true });
+  assert.equal(now.current.yt, "ddddddddddd");
+  assert.equal(now.current.pausedAt, undefined);
 });

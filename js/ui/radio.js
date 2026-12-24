@@ -21,7 +21,7 @@ import { enterLayer } from "../back.js";
 import { t } from "../i18n.js";
 import { icon } from "./icons.js";
 
-const POLL_MS = 12000;
+const POLL_MS = 4000;          // tuned in: how soon a pause, a skip or a new song reaches this phone
 const CARD_POLL_MS = 45000;
 const TICK_MS = 500;
 const DRIFT_S = 2.5;          // further off than this and the player jumps to where the radio is
@@ -35,6 +35,8 @@ const SPOTIFY_ERRORS = ["signIn", "noMatch", "noDevice", "premium", "notAllowed"
 // are (the player tells it nothing about the account), so it explains once and offers the way in.
 const ADS_SEEN_KEY = "snapcal.radioAdsSeen";
 const YT_SIGN_IN = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F";
+const YT_SWITCH = "https://accounts.google.com/AccountChooser?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F";
+const YT_SIGN_OUT = "https://www.youtube.com/logout";
 const adsSeen = () => { try { return localStorage.getItem(ADS_SEEN_KEY) === "1"; } catch { return true; } };
 const rememberAdsSeen = () => { try { localStorage.setItem(ADS_SEEN_KEY, "1"); } catch { /* private mode */ } };
 
@@ -55,9 +57,22 @@ export function clock(seconds) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-/** Seconds into `track` at `now` (server time, ms); 0 before it starts. */
+/**
+ * Seconds into `track` at `now` (server time, ms); 0 before it starts. While the group has it
+ * paused the clock stands where it was stopped, on every phone.
+ */
 export function offsetAt(track, now) {
-  return track?.startedAt ? Math.max(0, (now - track.startedAt) / 1000) : 0;
+  return track?.startedAt ? Math.max(0, ((track.pausedAt ?? now) - track.startedAt) / 1000) : 0;
+}
+
+/**
+ * Whether a pause that just happened in YouTube's own player was the person's doing, and so
+ * should pause the radio for everyone. Not when the phone did it: the app went to the background
+ * (phones stop a hidden video), we had just asked the player for sound (a phone that refuses
+ * pauses instead), or the pause is one we asked for ourselves.
+ */
+export function pauseIsTheirs({ visible, sinceHidden, sinceUnmute, ours }) {
+  return Boolean(visible) && !ours && sinceHidden > 2500 && sinceUnmute > 3000;
 }
 
 /**
@@ -68,7 +83,7 @@ export function offsetAt(track, now) {
 export function advance(state, now) {
   let { current, queue } = state;
   queue = [...(queue ?? [])];
-  while (current && current.duration && current.startedAt + current.duration * 1000 <= now) {
+  while (current && !current.pausedAt && current.duration && current.startedAt + current.duration * 1000 <= now) {
     const ended = current.startedAt + current.duration * 1000;
     const next = queue.shift();
     current = next ? { ...next, startedAt: ended } : null;
@@ -182,6 +197,17 @@ export function widgetShows(closedIn, mode) {
 }
 
 /**
+ * Where the radio shows while the group has music on: floating over the app ("float"), as a
+ * strip in Home ("dock") once it has been put away, or nowhere ("none": silence, or you're
+ * tuned in and the radio itself is on screen). Put away by hand it stays in Home, on this phone,
+ * until it is taken out again; left by stopping listening, it waits there for that music only.
+ */
+export function radioPlace({ on, tunedIn, docked, closedIn }) {
+  if (!on || tunedIn) return "none";
+  return docked || closedIn === "on" ? "dock" : "float";
+}
+
+/**
  * What a tuned-in radio that has been shrunk does about silence. The small player is only there
  * while there is music: a moment after the last song ends it steps away ("sleep") but stays tuned
  * in, so the next song someone adds starts by itself; after a long silence it leaves ("leave").
@@ -220,6 +246,7 @@ function rest(el, { glide = false } = {}) {
     el.style.setProperty("--card-w", `${Math.round(placeCard(pos, viewNow()).w)}px`);
     el.classList.toggle("is-left", pos?.right === false);
   } else {
+    if (el.classList.contains("is-docked")) return; // in Home's slot: placePlayer puts it there
     const r = el.getBoundingClientRect();
     at = placeWidget(pos, { w: r.width, h: r.height }, viewNow());
   }
@@ -230,8 +257,14 @@ function rest(el, { glide = false } = {}) {
 }
 
 /** Lets `el` be dragged by `handle` (itself by default); let go, it rests against the nearer side. */
-function makeMovable(el, { handle = el, enabled = () => true } = {}) {
+function makeMovable(el, { handle = el, enabled = () => true, dockable = false } = {}) {
   let drag = null;
+  let target = null; // "Keep on Home", shown while a dockable widget is being dragged
+  const overTarget = (x, y) => {
+    if (!target) return false;
+    const r = target.getBoundingClientRect();
+    return x > r.left - 28 && x < r.right + 28 && y > r.top - 28 && y < r.bottom + 28;
+  };
   handle.addEventListener("pointerdown", (e) => {
     if (!enabled() || e.button > 0) return;
     const r = el.getBoundingClientRect();
@@ -246,6 +279,19 @@ function makeMovable(el, { handle = el, enabled = () => true } = {}) {
       drag.moved = true;
       try { handle.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ }
       el.classList.add("is-dragging");
+      if (dockable) {
+        target = document.createElement("div");
+        target.className = "rd-dock-target";
+        target.innerHTML = `${icon("trayDown", { size: 18 })}<span>${t("radio.dock")}</span>`;
+        document.body.appendChild(target);
+        const tg = target;
+        requestAnimationFrame(() => tg.classList.add("is-in"));
+      }
+    }
+    if (target) {
+      const over = overTarget(e.clientX, e.clientY);
+      target.classList.toggle("is-over", over);
+      el.classList.toggle("is-over-dock", over);
     }
     const v = viewNow();
     el.style.left = `${Math.min(v.w - drag.w - 4, Math.max(4, drag.left + dx))}px`;
@@ -256,8 +302,12 @@ function makeMovable(el, { handle = el, enabled = () => true } = {}) {
     if (!drag || e.pointerId !== drag.id) return;
     const { moved, w, h } = drag;
     drag = null;
+    const dropped = Boolean(target) && e.type === "pointerup" && overTarget(e.clientX, e.clientY);
+    if (target) { const tg = target; target = null; tg.classList.remove("is-in"); setTimeout(() => tg.remove(), 220); }
+    el.classList.remove("is-over-dock");
     if (!moved) return;
     el.classList.remove("is-dragging");
+    if (dropped) { setDocked(true, { tell: true }); return; } // let go on "Keep on Home"
     const r = el.getBoundingClientRect();
     // the dot and its card remember the dot's place: the card opens from wherever the dot is
     const as = el.classList.contains("rdw") ? DOT : { w, h };
@@ -280,6 +330,8 @@ let pendingOpen = false;
 let foldTimer = null;
 let tagTimer = null;
 let widgetSong;          // the song the widget last showed, to notice a new one
+const DOCK_KEY = "snapcal.radioDock"; // "1": put away into Home on this phone
+const prefDocked = () => { try { return localStorage.getItem(DOCK_KEY) === "1"; } catch { return false; } };
 
 /** Opens the radio as soon as the app knows the group (from a notification, or back from Spotify). */
 export function requestRadioOpen() {
@@ -302,9 +354,20 @@ export function watchRadio() {
   checkRadio();
   setInterval(checkRadio, GLANCE_MS);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkRadio(); });
+  // Home is redrawn on every change to the log: the strip goes back into its (new, empty) slot
+  const app = document.getElementById("app-root");
+  if (app && typeof MutationObserver === "function") {
+    new MutationObserver(() => {
+      const slot = document.getElementById("home-radio");
+      if (R) { if (Boolean(slot?.querySelector(".rdk-hold")) !== R.root.classList.contains("is-docked") || (slot && !slot.firstChild && prefDocked())) placePlayer(); return; }
+      if (!slot || slot.firstChild || !glance) return;
+      const on = Boolean(glance.group && (glance.current || glance.queue.length));
+      if (radioPlace({ on, tunedIn: Boolean(R), docked: prefDocked(), closedIn: dismissed }) === "dock") drawDock(true);
+    }).observe(app, { childList: true, subtree: true });
+  }
   globalThis.addEventListener("resize", () => {
     if (widget) rest(widget);
-    if (R?.root.classList.contains("is-float")) rest(R.root);
+    if (R?.root.classList.contains("is-float")) { rest(R.root); placePlayer(); }
   });
 }
 
@@ -377,7 +440,7 @@ function buildWidget() {
             <span class="rdw-cta">${icon("speaker", { size: 15 })}${t("radio.tuneIn")}</span>
           </span>
         </button>
-        <button type="button" class="rdw-x" data-rdw-x aria-label="${esc(t("radio.hide"))}">${icon("xmark", { size: 12 })}</button>
+        <button type="button" class="rdw-x" data-rdw-x aria-label="${esc(t("radio.dock"))}">${icon("trayDown", { size: 15 })}</button>
       </div>
     </div>
     <span class="rdw-tag" aria-hidden="true"><b data-rdw-tag-title></b><small data-rdw-tag-by></small></span>
@@ -386,10 +449,10 @@ function buildWidget() {
       <i class="rdw-live" aria-hidden="true"></i>
     </button>`;
   document.body.appendChild(el);
-  makeMovable(el);
+  makeMovable(el, { dockable: true });
   el.addEventListener("pointerdown", () => { if (el.classList.contains("is-card")) foldSoon(); });
   el.addEventListener("click", (e) => {
-    if (e.target.closest("[data-rdw-x]")) { dismissed = "on"; removeWidget({ fade: true }); return; }
+    if (e.target.closest("[data-rdw-x]")) { setDocked(true, { tell: true }); return; }
     if (e.target.closest("[data-rdw-unfold]") || e.target.closest(".rdw-tag")) { setFolded(false); return; }
     if (e.target.closest("[data-rdw-open]") && glance?.group) openRadio({ group: glance.group });
   });
@@ -399,32 +462,144 @@ function buildWidget() {
   return el;
 }
 
-function drawWidget() {
-  if (R || !glance?.group || !document.getElementById("app-root")) { removeWidget(); return; }
-  const on = Boolean(glance.current || glance.queue.length);
-  const next = widgetShows(dismissed, on ? "on" : "silent");
-  dismissed = next.closedIn;
-  if (!next.show) { removeWidget({ fade: true }); return; }
-  const fresh = !widget;
-  if (fresh) widget = buildWidget();
+/** What the floating radio and the strip in Home both say about the song on air. */
+function nowPlaying() {
   const track = glance.current ?? glance.queue[0];
   const song = songOf(track.title, track.channel);
-  const by = [song.artist, track.byName ? t("radio.addedBy", { name: track.byName }) : ""].filter(Boolean).join(" · ") || t("radio.title");
   const n = glance.listeners.length;
+  const still = !glance.current || Boolean(glance.current.pausedAt); // queued, or paused for everyone: the display holds still
+  return {
+    track, song, still,
+    by: [song.artist, track.byName ? t("radio.addedBy", { name: track.byName }) : ""].filter(Boolean).join(" · ") || t("radio.title"),
+    // the red light says "on air"; beside it, how many are listening (a dot-matrix number)
+    countHtml: !glance.current ? esc(t("radio.waitingShort")) : glance.current.pausedAt ? esc(t("radio.paused"))
+      : `<i class="lv-dot" aria-hidden="true"></i>${n > 0 ? esc(t("radio.listening", { n })).replace(String(n), `<b>${n}</b>`) : esc(t("radio.onAir"))}`,
+    // the same, short, for the strip in Home: the light and the number
+    shortHtml: !glance.current ? `<em>${esc(t("radio.waitingShort"))}</em>` : glance.current.pausedAt ? `<em>${esc(t("radio.paused"))}</em>`
+      : `<i class="lv-dot" aria-hidden="true"></i>${n > 0 ? `<b>${n}</b>` : ""}`,
+    name: [song.name, song.artist].filter(Boolean).join(", "),
+  };
+}
+
+/** Puts the radio away into Home, or takes it out to float again. Remembered on this phone. */
+function setDocked(docked, { tell = false } = {}) {
+  try { if (docked) localStorage.setItem(DOCK_KEY, "1"); else localStorage.removeItem(DOCK_KEY); } catch { /* private mode */ }
+  if (!docked) dismissed = null;
+  drawWidget();
+  placePlayer();
+  if (docked && tell) tellDocked();
+}
+
+/**
+ * Tuned in, shrunk and put away: on Home the player, video and all, sits in Home's slot at the
+ * top of the page (the slot holds the page open under it) instead of floating over it. The
+ * player element itself never moves in the page (moving YouTube's frame restarts the song): it
+ * stays fixed and is only told where to be. On any other tab it floats as usual, because a song
+ * may only play while its video can be seen.
+ */
+function placePlayer() {
+  if (!R) return;
+  const root = R.root;
+  const slot = document.getElementById("home-radio");
+  const inHome = Boolean(slot) && root.classList.contains("is-float") && !root.classList.contains("is-asleep") && prefDocked();
+  const was = root.classList.contains("is-docked");
+  root.classList.toggle("is-docked", inHome);
+  const dockBtn = root.querySelector("[data-rd-dock]");
+  if (dockBtn) {
+    setHtml(dockBtn, icon(prefDocked() ? "popOut" : "trayDown", { size: 16 }));
+    dockBtn.setAttribute("aria-label", t(prefDocked() ? "radio.undock" : "radio.dock"));
+  }
+  if (inHome) {
+    let hold = slot.querySelector(".rdk-hold");
+    if (!hold) { hold = document.createElement("div"); hold.className = "rdk-hold"; slot.replaceChildren(hold); }
+    // where the slot is when Home is at its top: the player stays there while the page scrolls under it
+    const content = document.getElementById("tab-content");
+    const top = Math.max(8, Math.round(slot.getBoundingClientRect().top + (content?.scrollTop ?? 0)));
+    root.style.left = "";
+    root.style.top = `${top}px`;
+    hold.style.height = `${Math.round(root.offsetHeight)}px`;
+  } else {
+    slot?.querySelector(".rdk-hold")?.remove();
+    if (was && root.classList.contains("is-float")) rest(root);
+  }
+}
+
+/** Says where the radio went, unless it is right there on screen (the strip, or the player lying in Home). */
+function tellDocked() {
+  const strip = document.querySelector("#home-radio .rdk");
+  const shown = strip ?? (R?.root.classList.contains("is-docked") ? R.root : null);
+  if (strip) { strip.classList.remove("is-new"); void strip.offsetWidth; strip.classList.add("is-new"); }
+  if (shown && document.querySelector(".tab-btn.active")?.dataset.tab === "home") {
+    const r = shown.getBoundingClientRect();
+    if (r.bottom > 20 && r.top < globalThis.innerHeight - 140) return; // in plain sight
+  }
+  document.getElementById("undo-toast")?.remove();
+  const el = document.createElement("div");
+  el.id = "undo-toast";
+  el.className = "undo-toast";
+  el.setAttribute("role", "status");
+  el.innerHTML = `<span class="undo-text"></span><button type="button" class="undo-btn"></button>`;
+  el.querySelector(".undo-text").textContent = t("radio.docked");
+  el.querySelector(".undo-btn").textContent = t("radio.see");
+  el.querySelector(".undo-btn").addEventListener("click", () => {
+    el.remove();
+    if (document.querySelector(".tab-btn.active")?.dataset.tab !== "home" || !document.getElementById("home-radio")) globalThis.snapcalGoTo?.("home");
+    setTimeout(() => document.getElementById("tab-content")?.scrollTo({ top: 0, behavior: "smooth" }), 60);
+  });
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 5000);
+}
+
+/** The radio as a strip in Home (the slot is in js/ui/today.js), while it is put away. */
+function drawDock(show) {
+  const slot = document.getElementById("home-radio");
+  if (!slot) return;
+  if (!show) { slot.querySelector(".rdk")?.remove(); return; }
+  let el = slot.querySelector(".rdk");
+  if (!el) {
+    el = document.createElement("div");
+    el.className = "rdk";
+    el.innerHTML = `
+      <button type="button" class="rdk-main" data-rdk-open>
+        <span class="rdk-glyph" aria-hidden="true"><span class="rdw-eq is-small">${eqHtml(5)}</span><i class="rdw-live"></i></span>
+        <span class="rdk-text"><b data-rdk-title></b><small data-rdk-by></small></span>
+        <span class="rdw-cta">${icon("speaker", { size: 15 })}${t("radio.tuneIn")}</span>
+      </button>
+      <button type="button" class="rdk-pop" data-rdk-pop aria-label="${esc(t("radio.undock"))}">${icon("popOut", { size: 17 })}</button>`;
+    el.addEventListener("click", (e) => {
+      if (e.target.closest("[data-rdk-pop]")) { setDocked(false); return; }
+      if (e.target.closest("[data-rdk-open]") && glance?.group) openRadio({ group: glance.group });
+    });
+    slot.replaceChildren(el);
+  }
+  const now = nowPlaying();
+  el.classList.toggle("is-waiting", now.still);
+  el.querySelector("[data-rdk-title]").textContent = now.song.name;
+  setHtml(el.querySelector("[data-rdk-by]"), `<span>${esc(now.song.artist || t("radio.title"))}</span>${now.shortHtml}`);
+  el.querySelector("[data-rdk-open]").setAttribute("aria-label", `${t("radio.tuneIn")}: ${now.name}`);
+}
+
+function drawWidget() {
+  const on = Boolean(glance?.group && (glance.current || glance.queue.length));
+  const next = widgetShows(dismissed, on ? "on" : "silent");
+  dismissed = next.closedIn;
+  const place = document.getElementById("app-root") ? radioPlace({ on, tunedIn: Boolean(R), docked: prefDocked(), closedIn: dismissed }) : "none";
+  drawDock(place === "dock");
+  if (place !== "float") { removeWidget({ fade: !R }); return; } // tuned in, the radio itself stands in its place
+  const fresh = !widget;
+  if (fresh) widget = buildWidget();
+  const { track, song, by, still, countHtml, name } = nowPlaying();
   const $ = (sel) => widget.querySelector(sel);
-  widget.classList.toggle("is-waiting", !glance.current); // queued, not started: the display holds still
+  widget.classList.toggle("is-waiting", still);
   $("[data-rdw-title]").textContent = song.name;
   $("[data-rdw-by]").textContent = by;
   $("[data-rdw-tag-title]").textContent = song.name;
   $("[data-rdw-tag-by]").textContent = by;
   const art = $("[data-rdw-art]");
   if (art.dataset.yt !== track.yt) { art.dataset.yt = track.yt; art.style.visibility = ""; art.src = thumbOf(track.yt); }
-  // the red light says "on air"; beside it, how many are listening (a dot-matrix number)
-  setHtml($("[data-rdw-count]"), !glance.current ? esc(t("radio.waitingShort"))
-    : `<i class="lv-dot" aria-hidden="true"></i>${n > 0 ? esc(t("radio.listening", { n })).replace(String(n), `<b>${n}</b>`) : esc(t("radio.onAir"))}`);
-  const label = `${t("radio.title")}: ${[song.name, song.artist].filter(Boolean).join(", ")}`;
-  $("[data-rdw-open]").setAttribute("aria-label", `${t("radio.tuneIn")}: ${[song.name, song.artist].filter(Boolean).join(", ")}`);
-  $("[data-rdw-unfold]").setAttribute("aria-label", label);
+  setHtml($("[data-rdw-count]"), countHtml);
+  $("[data-rdw-open]").setAttribute("aria-label", `${t("radio.tuneIn")}: ${name}`);
+  $("[data-rdw-unfold]").setAttribute("aria-label", `${t("radio.title")}: ${name}`);
 
   const before = widgetSong;
   widgetSong = track.id;
@@ -488,12 +663,16 @@ export function openRadio({ group }) {
         </div>
         <b class="rd-title" data-rd-title></b>
         <span class="rd-by" data-rd-by></span>
+        <button type="button" class="rd-vizbtn" data-rd-viz-next aria-label="${t("radio.vizNext")}"><canvas class="rd-viz" data-rd-viz aria-hidden="true"></canvas></button>
         <div class="rd-dots" data-rd-dots aria-hidden="true">${"<i></i>".repeat(DOTS)}</div>
         <div class="rd-time">
           <b data-rd-pos>0:00</b><span data-rd-len></span>
+          <button type="button" class="rd-skip rd-pause" data-rd-pause hidden></button>
           <button type="button" class="rd-skip" data-rd-skip hidden>${t("radio.skip")}</button>
         </div>
       </div>
+      <button type="button" class="rd-icon rd-mini-pause" data-rd-pause-ic></button>
+      <button type="button" class="rd-icon rd-dockbtn" data-rd-dock aria-label="${t("radio.dock")}">${icon("trayDown", { size: 16 })}</button>
       <button type="button" class="rd-icon rd-expand" data-rd-full aria-label="${t("radio.open")}">${icon("chevronUp", { size: 18 })}</button>
       <button type="button" class="rd-icon rd-stop" data-rd-leave aria-label="${t("radio.leave")}">${icon("xmark", { size: 15 })}</button>
     </div>
@@ -533,6 +712,9 @@ export function openRadio({ group }) {
     shownId: undefined, dotsLit: -1, artFor: null,
     unmuteFor: null, unmuteAt: 0, hint: null,
     quietSince: null, // when the music ran out (no song on, none waiting)
+    expecting: null,  // the player change we just asked for ({ state, until }): that one is ours, not the person's
+    hiddenAt: 0,      // when the app last went to the background
+    pauseCheck: null,
     leaveBack: enterLayer(() => setFloat(true)), // it opens full screen: Back shrinks it
   };
   requestAnimationFrame(() => root.classList.add("is-in"));
@@ -541,9 +723,25 @@ export function openRadio({ group }) {
   $("[data-rd-mini]").addEventListener("click", () => setFloat(true));
   $("[data-rd-full]").addEventListener("click", () => setFloat(false));
   $(".rd-now").addEventListener("click", () => { if (root.classList.contains("is-float")) setFloat(false); });
+  drawWidget(); // tuned in: neither the floating dot nor the strip in Home shows any more
+  // the visualiser (js/ui/radio-viz.js): runs while a song plays on the full screen, rests otherwise
+  $("[data-rd-viz-next]").addEventListener("click", (e) => { e.stopPropagation(); R?.viz?.next(); });
+  import("./radio-viz.js").then((m) => {
+    if (R?.root !== root) return;
+    R.viz = m.startViz($("[data-rd-viz]"), {
+      active: () => R?.root === root && root.classList.contains("is-full") && document.visibilityState === "visible",
+      playing: () => Boolean(R?.state.current) && !R.state.current.pausedAt,
+    });
+  }).catch(() => { /* the radio plays without it */ });
   root.querySelectorAll("[data-rd-leave]").forEach((b) => b.addEventListener("click", leaveRadio));
   // shrunk, it's dragged by the strip under the video (the video itself stays YouTube's to touch)
-  makeMovable(root, { handle: $(".rd-stage"), enabled: () => root.classList.contains("is-float") });
+  makeMovable(root, { handle: $(".rd-stage"), enabled: () => root.classList.contains("is-float") && !root.classList.contains("is-docked"), dockable: true });
+  root.querySelectorAll("[data-rd-pause], [data-rd-pause-ic]").forEach((b) => b.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (!R?.state.current) return;
+    if (R.state.current.pausedAt) shareResume(R); else sharePause(R);
+  }));
+  $("[data-rd-dock]").addEventListener("click", (e) => { e.stopPropagation(); setDocked(!prefDocked(), { tell: !prefDocked() }); });
   $("[data-rd-skip]").addEventListener("click", async (e) => {
     e.stopPropagation();
     const id = R?.state.current?.id;
@@ -555,11 +753,14 @@ export function openRadio({ group }) {
   $("[data-rd-add]").addEventListener("submit", (e) => { e.preventDefault(); submitInput(); });
   $("[data-rd-input]").addEventListener("input", syncAddButton);
   $("[data-rd-search-close]").addEventListener("click", closeSearch);
-  $("[data-rd-queue]").addEventListener("click", async (e) => {
-    const b = e.target.closest("[data-rd-remove]");
-    if (!b) return;
-    await api({ op: "radioRemove", id: b.dataset.rdRemove });
-    poll();
+  $("[data-rd-queue]").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-rd-item]");
+    if (b) chooseFor(b.dataset.rdItem);
+  });
+  // "Added. Play it now": the song just added doesn't have to wait its turn
+  $("[data-rd-add-msg]").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-rd-playnow]");
+    if (b) queueAct("radioPlayNow", b.dataset.rdPlaynow);
   });
   $("[data-rd-results]").addEventListener("click", (e) => {
     const b = e.target.closest("[data-rd-pick]");
@@ -574,6 +775,7 @@ export function openRadio({ group }) {
     if (!R) return;
     if (e.target.closest("[data-rd-ads-open]")) { R.adsOpen = true; drawNote(); return; }
     if (e.target.closest("[data-rd-ads-close]")) { R.adsOpen = false; rememberAdsSeen(); drawNote(); return; }
+    if (e.target.closest("[data-rd-yt-reload]")) { reloadPlayer(); R.adsOpen = false; rememberAdsSeen(); drawNote(); return; }
     if (e.target.closest("[data-rd-yt-signin]")) {
       // the link opens YouTube's sign-in by itself; when they come back the player starts afresh
       R.reloadOnReturn = true;
@@ -601,7 +803,9 @@ export function openRadio({ group }) {
 }
 
 function onVisible() {
+  if (R && document.visibilityState !== "visible") R.hiddenAt = Date.now();
   if (!R || document.visibilityState !== "visible") return;
+  R.hiddenAt = Date.now(); // just back: the player may still be settling
   keepAwake();
   if (R.reloadOnReturn) { R.reloadOnReturn = false; reloadPlayer(); }
   poll();
@@ -653,6 +857,7 @@ function setFloat(float) {
   R.leaveBack?.();
   R.leaveBack = float ? null : enterLayer(() => setFloat(true));
   settleQuiet(); // shrunk in silence, there is nothing to show
+  placePlayer(); // put away, it goes to Home's slot; opened, it leaves it
 }
 
 /** Leaving by your own hand: while the music is still on, the invitation to tune in stays away. */
@@ -660,7 +865,7 @@ function leaveRadio() {
   if (!R) return;
   const on = Boolean(R.state.current || R.state.queue.length);
   closeRadio();
-  if (on) dismissed = "on";
+  if (on) { dismissed = "on"; setTimeout(() => { if (!R) tellDocked(); }, 420); }
 }
 
 export function closeRadio() {
@@ -668,6 +873,8 @@ export function closeRadio() {
   const r = R;
   R = null;
   r.leaveBack?.();
+  r.viz?.stop();
+  document.querySelector("#home-radio .rdk-hold")?.remove();
   r.timers.forEach(clearInterval);
   document.removeEventListener("visibilitychange", onVisible);
   try { r.player?.destroy?.(); } catch { /* already gone */ }
@@ -721,12 +928,71 @@ function settleQuiet() {
   if (!R) return;
   const step = quietStep({ float: R.root.classList.contains("is-float"), quietFor: R.quietSince === null ? null : Date.now() - R.quietSince });
   if (step === "leave") { closeRadio(); return; }
-  R.root.classList.toggle("is-asleep", step === "sleep");
+  const asleep = step === "sleep";
+  if (asleep === R.root.classList.contains("is-asleep")) return;
+  R.root.classList.toggle("is-asleep", asleep);
+  placePlayer(); // asleep it holds no place in Home
 }
 
 function play() {
   if (!R) return;
   if (R.source === "spotify") { stopYouTube(); playSpotify(); } else playYouTube();
+}
+
+/** Pauses the song on air for everyone in the group (this phone at once, the others at their next ask). */
+async function sharePause(r) {
+  const cur = r.state.current;
+  if (!cur || cur.pausedAt || !cur.startedAt) return;
+  r.state = { ...r.state, current: { ...cur, pausedAt: serverNow(), pausedBy: myName(), pausedByName: null } };
+  draw();
+  holdPlayer(r);
+  await api({ op: "radioPause", id: cur.id });
+  if (R === r) poll();
+}
+
+/** Carries on from where it was paused, for everyone. */
+async function shareResume(r) {
+  const cur = r.state.current;
+  if (!cur?.pausedAt) return;
+  const { pausedAt, pausedBy, pausedByName, ...rest } = cur;
+  r.state = { ...r.state, current: { ...rest, startedAt: cur.startedAt + Math.max(0, serverNow() - pausedAt) } };
+  draw();
+  holdPlayer(r);
+  await api({ op: "radioResume", id: cur.id });
+  if (R === r) poll();
+}
+
+/**
+ * Makes this phone's player do what the group's radio is doing: stopped while it is paused,
+ * playing again once someone resumes. `expecting` marks that one change as ours, so the player
+ * reporting it isn't mistaken for the person pressing pause or play (anything they press right
+ * after still counts as theirs).
+ */
+function holdPlayer(r) {
+  const cur = r.state.current;
+  if (!cur) return;
+  if (r.source === "spotify") {
+    const want = cur.pausedAt ? "paused" : "playing";
+    if (r.spotifyHeld === want) return;
+    r.spotifyHeld = want;
+    if (want === "paused") import("./radio-spotify.js").then((m) => m.pauseSpotify?.()).catch(() => {});
+    else { r.spotifyFor = null; playSpotify(); }
+    return;
+  }
+  if (!r.player || !r.playerReady || r.loadedId !== cur.id) return;
+  try {
+    if (cur.pausedAt && (r.playerState === 1 || r.playerState === 3)) {
+      r.expecting = { state: 2, until: Date.now() + 2500 };
+      r.heldByUs = true;
+      r.player.pauseVideo();
+    } else if (!cur.pausedAt && r.heldByUs) {
+      r.heldByUs = false;
+      r.expecting = { state: 1, until: Date.now() + 2500 };
+      r.startedTryingAt = Date.now();
+      r.player.seekTo(offsetAt(cur, serverNow()), true);
+      r.player.playVideo();
+    }
+  } catch { /* the player isn't ready: the next tick tries again */ }
 }
 
 async function playYouTube() {
@@ -746,9 +1012,13 @@ async function playYouTube() {
     // in the same browser is recognised (no ads with Premium; the songs go in their history).
     r.player = new YT.Player("rd-player", {
       videoId: at.yt,
-      playerVars: { autoplay: 1, playsinline: 1, rel: 0, modestbranding: 1, start: Math.floor(offsetAt(at, serverNow())) },
+      playerVars: { autoplay: at.pausedAt ? 0 : 1, playsinline: 1, rel: 0, modestbranding: 1, start: Math.floor(offsetAt(at, serverNow())) },
       events: {
-        onReady: () => { r.playerReady = true; try { r.player.playVideo(); } catch { /* blocked until a tap */ } },
+        onReady: () => {
+          r.playerReady = true;
+          if (r.state.current?.pausedAt) { r.heldByUs = true; return; } // the group has it paused: it waits
+          try { r.player.playVideo(); } catch { /* blocked until a tap */ }
+        },
         onStateChange: (e) => onPlayerState(r, e.data),
         onError: (e) => onPlayerError(r, e.data),
       },
@@ -758,7 +1028,11 @@ async function playYouTube() {
   if (!r.playerReady || r.loadedId === cur.id) return;
   r.loadedId = cur.id;
   r.startedTryingAt = Date.now();
-  try { r.player.loadVideoById({ videoId: cur.yt, startSeconds: offsetAt(cur, serverNow()) }); } catch { /* player not ready: the next tick retries */ r.loadedId = null; }
+  try {
+    r.heldByUs = Boolean(cur.pausedAt);
+    if (cur.pausedAt) r.player.cueVideoById({ videoId: cur.yt, startSeconds: offsetAt(cur, serverNow()) }); // paused for everyone: ready, not playing
+    else r.player.loadVideoById({ videoId: cur.yt, startSeconds: offsetAt(cur, serverNow()) });
+  } catch { /* player not ready: the next tick retries */ r.loadedId = null; }
 }
 
 function stopYouTube() {
@@ -769,8 +1043,26 @@ function stopYouTube() {
 
 function onPlayerState(r, state) {
   if (R !== r) return;
+  const before = r.playerState;
   r.playerState = state;
   const cur = r.state.current;
+  const ours = Boolean(r.expecting) && r.expecting.state === state && Date.now() < r.expecting.until;
+  if (ours || (r.expecting && Date.now() >= r.expecting.until)) r.expecting = null;
+  // Paused with YouTube's own button: that pauses the radio for everyone, once it's clear the
+  // person did it (and not the phone, which pauses a video when the app goes to the background).
+  if (state === 2 && before === 1 && cur && !cur.pausedAt) {
+    const theirs = () => pauseIsTheirs({ visible: document.visibilityState === "visible", sinceHidden: Date.now() - r.hiddenAt, sinceUnmute: Date.now() - r.unmuteAt, ours });
+    clearTimeout(r.pauseCheck);
+    if (theirs()) {
+      const song = cur.id;
+      r.pauseCheck = setTimeout(() => {
+        if (R === r && r.playerState === 2 && r.state.current?.id === song && !r.state.current.pausedAt && theirs()) { r.heldByUs = true; sharePause(r); }
+      }, 900);
+    }
+  }
+  if (state === 1) clearTimeout(r.pauseCheck);
+  // Play pressed in YouTube's player while the group has it paused: carry on for everyone.
+  if (state === 1 && cur?.pausedAt && !ours) { r.heldByUs = false; shareResume(r); return; }
   if (state === 1 && cur) { // playing
     r.hint = null;
     message("");
@@ -833,6 +1125,8 @@ function syncYouTube() {
   const r = R;
   if (!r.state.current) return;
   if (!r.player || (r.playerReady && r.loadedId !== r.state.current.id)) { playYouTube(); return; }
+  holdPlayer(r);
+  if (r.state.current.pausedAt) { if (r.hint !== "sound") message(""); return; } // paused for everyone: nothing to chase
   const now = Date.now();
   if (r.playerState === 1 && now - lastSync > 2000) { lastSync = now; resync(r); }
   checkSound(r, now);
@@ -937,7 +1231,9 @@ async function add(url) {
     addMessage(errText(out), true);
   } else {
     if (r.view !== "search") r.root.querySelector("[data-rd-input]").value = "";
-    addMessage(t("radio.added", { title: songOf(out.track.title, out.track.channel).name }));
+    // something is already playing or waiting: the new song can jump the queue in one tap
+    const busy = Boolean(r.state.current) || r.state.queue.length > 0;
+    addMessage(t("radio.added", { title: songOf(out.track.title, out.track.channel).name }), false, busy ? out.track.id : null);
     // in the queue at once (the poll that follows confirms it): a second tap can't add it twice
     if (!r.state.queue.some((q) => q.id === out.track.id)) r.state = { ...r.state, queue: [...r.state.queue, out.track] };
     draw();
@@ -947,11 +1243,70 @@ async function add(url) {
   if (out.ok) poll();
 }
 
-function addMessage(text, isError = false) {
+function addMessage(text, isError = false, playNowId = null) {
   const el = R?.root.querySelector("[data-rd-add-msg]");
   if (!el) return;
   el.textContent = text;
   el.classList.toggle("is-error", isError);
+  if (playNowId) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "rd-text-btn";
+    b.dataset.rdPlaynow = playNowId;
+    b.textContent = t("radio.playNow");
+    el.append(" ", b);
+  }
+}
+
+/**
+ * What a waiting song can do, for anyone in the group: play now (the song on air gives way),
+ * play next (ahead of the rest of the queue), or leave the queue (the person who added it).
+ */
+export function queueChoices(queue, id, me) {
+  const i = queue.findIndex((q) => q.id === id);
+  if (i < 0) return [];
+  return ["now", ...(i > 0 ? ["next"] : []), ...(queue[i].by === me ? ["remove"] : [])];
+}
+
+async function chooseFor(id) {
+  const r = R;
+  if (!r) return;
+  const q = r.state.queue.find((x) => x.id === id);
+  const choices = queueChoices(r.state.queue, id, myName());
+  if (!q || choices.length === 0) return;
+  const song = songOf(q.title, q.channel);
+  const { openActionSheet } = await import("./action-sheet.js");
+  if (R !== r) return;
+  const act = { now: ["radio.playNow", "radioPlayNow"], next: ["radio.playNext", "radioNext"], remove: ["radio.remove", "radioRemove"] };
+  openActionSheet({
+    title: esc(song.name),
+    message: esc([song.artist, q.byName ? t("radio.addedBy", { name: q.byName }) : ""].filter(Boolean).join(" · ")),
+    actions: [
+      ...choices.map((c) => ({ label: t(act[c][0]), destructive: c === "remove", onSelect: () => queueAct(act[c][1], id) })),
+      { label: t("app.cancel"), cancel: true },
+    ],
+  });
+}
+
+/** Plays a waiting song now or next, or takes it out; the queue shows it at once. */
+async function queueAct(op, id) {
+  const r = R;
+  if (!r) return;
+  const queue = [...r.state.queue];
+  const i = queue.findIndex((q) => q.id === id);
+  if (i < 0) return;
+  const [song] = queue.splice(i, 1);
+  // what the server is about to answer, drawn straight away
+  if (op === "radioNext") r.state = { ...r.state, queue: [song, ...queue] };
+  else if (op === "radioRemove") r.state = { ...r.state, queue };
+  else r.state = { ...r.state, queue, current: { ...song, startedAt: serverNow() } };
+  addMessage("");
+  draw();
+  if (op === "radioPlayNow") play();
+  const out = await api({ op, id });
+  if (R !== r) return;
+  if (!out.ok) addMessage(errText(out), true);
+  poll();
 }
 
 /** The button says what it will do with what's typed: search for a name, add a link. */
@@ -1003,13 +1358,22 @@ function drawNote() {
   if (!spotify) {
     // YouTube: how a Premium member gets rid of the ads; opened the first time, a quiet link after
     el.classList.remove("is-error");
+    // The YouTube account is the browser's, not Boca0's: each of these opens YouTube to do it
+    // there, and the player starts afresh when the person comes back, so it notices the change.
     el.innerHTML = R.adsOpen
-      ? `${esc(t("radio.ads.how"))}
+      ? `<b class="rd-note-title">${esc(t("radio.ads.account"))}</b>
+        ${esc(t("radio.ads.how"))}
         <span class="rd-note-actions">
           <a class="rd-connect" href="${YT_SIGN_IN}" target="_blank" rel="noopener" data-rd-yt-signin>${t("radio.ads.signIn")}</a>
+          <a class="rd-later" href="${YT_SWITCH}" target="_blank" rel="noopener" data-rd-yt-signin>${t("radio.ads.switch")}</a>
+          <a class="rd-later" href="${YT_SIGN_OUT}" target="_blank" rel="noopener" data-rd-yt-signin>${t("radio.ads.signOut")}</a>
+        </span>
+        <span class="rd-note-who">${esc(t("radio.ads.who"))}</span>
+        <span class="rd-note-actions">
+          <button type="button" class="rd-later" data-rd-yt-reload>${t("radio.ads.reload")}</button>
           <button type="button" class="rd-later" data-rd-ads-close>${t("radio.ads.later")}</button>
         </span>`
-      : `<button type="button" class="rd-ads-link" data-rd-ads-open>${t("radio.ads.link")}</button>`;
+      : `<button type="button" class="rd-ads-link" data-rd-ads-open>${t("radio.ads.account")}</button>`;
     return;
   }
   const key = SPOTIFY_ERRORS.includes(err) ? err : "ok";
@@ -1068,8 +1432,20 @@ function draw() {
   }
   const song = cur ? songOf(cur.title, cur.channel) : null;
   $("[data-rd-title]").textContent = song ? song.name : queue.length ? t("radio.starting") : t("radio.silentTitle");
-  $("[data-rd-by]").textContent = song ? [song.artist, t("radio.addedBy", { name: cur.byName })].filter(Boolean).join(" · ") : t("radio.silentHint");
-  $("[data-rd-air]").textContent = cur ? t("radio.onAir") : t("radio.quiet");
+  // the small player has no "on air" line, so there "paused" goes in front of the artist
+  setHtml($("[data-rd-by]"), song ? `${cur.pausedAt ? `<span class="rd-by-paused">${esc(t("radio.paused"))} · </span>` : ""}${esc([song.artist, t("radio.addedBy", { name: cur.byName })].filter(Boolean).join(" · "))}` : esc(t("radio.silentHint")));
+  const paused = Boolean(cur?.pausedAt);
+  R.root.classList.toggle("is-paused", paused);
+  $("[data-rd-air]").textContent = !cur ? t("radio.quiet") : !paused ? t("radio.onAir")
+    : cur.pausedByName && cur.pausedBy !== myName() ? t("radio.pausedBy", { name: cur.pausedByName }) : t("radio.paused");
+  const pauseBtn = $("[data-rd-pause]");
+  pauseBtn.hidden = !cur;
+  pauseBtn.textContent = paused ? t("radio.resume") : t("radio.pause");
+  pauseBtn.classList.toggle("is-primary", paused);
+  const pauseIc = $("[data-rd-pause-ic]");
+  pauseIc.hidden = !cur;
+  setHtml(pauseIc, icon(paused ? "playFill" : "pauseFill", { size: 16 }));
+  pauseIc.setAttribute("aria-label", paused ? t("radio.resume") : t("radio.pause"));
   setHtml($("[data-rd-faces]"), listeners.slice(0, MAX_FACES).map((l) => `<i title="${esc(l.name)}">${esc(initialOf(l.name))}</i>`).join("")
     + (listeners.length > MAX_FACES ? `<i class="is-more">+${listeners.length - MAX_FACES}</i>` : ""));
   $("[data-rd-count]").textContent = listeners.length > 1 ? t("radio.listening", { n: listeners.length }) : t("radio.alone");
@@ -1086,20 +1462,19 @@ function draw() {
     if (want) { art.dataset.yt = want; art.src = thumbOf(want, true); }
   }
 
-  const me = myName();
   $("[data-rd-queue-n]").textContent = queue.length ? String(queue.length) : "";
   setHtml($("[data-rd-queue]"), queue.length === 0
     ? `<p class="rd-empty">${t(R.state.canSearch ? "radio.queueEmptySearch" : "radio.queueEmpty")}</p>`
     : queue.map((q, i) => {
       const s = songOf(q.title, q.channel);
       return `
-      <div class="rd-item">
+      <button type="button" class="rd-item" data-rd-item="${esc(q.id)}" aria-label="${esc(`${s.name}${s.artist ? `, ${s.artist}` : ""}. ${t("radio.choose")}`)}">
         <span class="rd-item-n">${String(i + 1).padStart(2, "0")}</span>
         <img class="rd-thumb" src="${esc(thumbOf(q.yt))}" alt="" loading="lazy" />
         <span class="rd-item-text"><b>${esc(s.name)}</b><small>${esc([s.artist, q.byName].filter(Boolean).join(" · "))}</small></span>
         <span class="rd-len">${q.duration ? clock(q.duration) : ""}</span>
-        ${q.by === me ? `<button type="button" class="rd-icon rd-remove" data-rd-remove="${esc(q.id)}" aria-label="${t("radio.remove")}">${icon("xmark", { size: 13 })}</button>` : ""}
-      </div>`;
+        <span class="rd-item-more" aria-hidden="true"><i></i><i></i><i></i></span>
+      </button>`;
     }).join(""));
   if (!cur) message("");
   syncAddButton();

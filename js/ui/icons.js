@@ -50,6 +50,11 @@ const RAW = {
   minus: `<line x1="4" y1="12" x2="20" y2="12" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>`,
   // square with an arrow up: the system "share" symbol
   share: `<path d="M12 3v11.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M7.8 7.2 12 3l4.2 4.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.5 10.5H6.8A1.8 1.8 0 0 0 5 12.3v7A1.8 1.8 0 0 0 6.8 21h10.4a1.8 1.8 0 0 0 1.8-1.7v-7a1.8 1.8 0 0 0-1.8-1.8h-1.7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`,
+  // put away into the page (an arrow into a tray), and take out to float (an arrow leaving a frame)
+  pauseFill: `<rect x="6" y="5" width="4.2" height="14" rx="1.3"/><rect x="13.8" y="5" width="4.2" height="14" rx="1.3"/>`,
+  playFill: `<path d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l10.6-6.8a.8.8 0 0 0 0-1.4L9.2 4.5A.8.8 0 0 0 8 5.2Z"/>`,
+  trayDown: `<path d="M12 4v10M8 10.5l4 4 4-4M5 19.5h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`,
+  popOut: `<path d="M14 4.5h5.5V10M19.5 4.5 12 12M10 6H7.5A2.5 2.5 0 0 0 5 8.5v8A2.5 2.5 0 0 0 7.5 19h8a2.5 2.5 0 0 0 2.5-2.5V14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`,
   xmark: `<line x1="6" y1="6" x2="18" y2="18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><line x1="18" y1="6" x2="6" y2="18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>`,
   bell: `<path d="M12 2.5c-.6 0-1 .45-1 1v.6C8 4.7 6 7.1 6 10v4l-1.6 2.6c-.3.5.05 1.1.65 1.1h14c.6 0 .95-.6.65-1.1L18 14v-4c0-2.9-2-5.3-5-5.9v-.6c0-.55-.45-1-1-1Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9.5 19.5a2.5 2.5 0 0 0 5 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>`,
   chevronUp: `<path d="M5 15l7-7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`,

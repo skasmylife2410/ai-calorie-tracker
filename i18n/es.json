@@ -1796,7 +1796,14 @@
     "micOffShort": "Mic apagado",
     "micHint": "Tu micrófono está apagado: te ven pero no te oyen. Toca Mic para hablar.",
     "tapToHear": "Toca para oír a {name}",
-    "isLive": "{name} está en vivo"
+    "isLive": "{name} está en vivo",
+    "lens": "Lente de la cámara",
+    "lenses": {
+      "auto": "Automática",
+      "ultra": "Gran angular",
+      "wide": "Normal",
+      "tele": "Teleobjetivo"
+    }
   },
   "plans": {
     "planned": "Planeado",
@@ -1919,7 +1926,12 @@
       "link": "¿Tienes YouTube Premium? Quita los anuncios",
       "how": "Los anuncios los pone YouTube. No salen si pagas YouTube Premium y tienes la sesión de YouTube iniciada en este navegador, con esa cuenta. En iPhone, YouTube muchas veces no reconoce la sesión dentro de Boca0 y los anuncios pueden seguir.",
       "signIn": "Iniciar sesión en YouTube",
-      "later": "Ahora no"
+      "later": "Cerrar",
+      "account": "Cuenta de YouTube",
+      "switch": "Cambiar de cuenta",
+      "signOut": "Cerrar sesión",
+      "reload": "Recargar el video",
+      "who": "Tu sesión de YouTube la guarda el navegador del teléfono, no Boca0. Si después de una actualización vuelve a pedirla, toca Recargar el video; si sigue igual, es que el navegador no la conservó."
     },
     "forEveryone": "Para todos",
     "withPremium": "Con Premium",
@@ -1951,6 +1963,18 @@
     },
     "hide": "Ocultar la radio",
     "waitingShort": "En cola",
-    "tapSound": "Sin sonido: toca el video para activarlo"
+    "tapSound": "Sin sonido: toca el video para activarlo",
+    "pause": "Pausar",
+    "resume": "Reanudar",
+    "paused": "En pausa",
+    "pausedBy": "En pausa · la pausó {name}",
+    "choose": "Opciones",
+    "playNow": "Poner ahora",
+    "playNext": "Poner después de esta",
+    "dock": "Guardar en Inicio",
+    "undock": "Sacar como flotante",
+    "docked": "La radio quedó en Inicio",
+    "see": "Ver",
+    "vizNext": "Cambiar visualizador"
   }
 }

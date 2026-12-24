@@ -140,6 +140,12 @@ export async function matchTrack(track) {
   return found;
 }
 
+/** Pauses the person's Spotify, when the group pauses the radio. Says nothing if it can't. */
+export async function pauseSpotify() {
+  if (!spotifyConnected()) return;
+  try { await call("/me/player/pause", { method: "PUT" }); } catch { /* their Spotify isn't reachable: nothing to pause */ }
+}
+
 /**
  * Plays the radio's song in the person's Spotify at `positionMs`, with the next few queued behind
  * it so Spotify carries on by itself while the phone is locked. Leaves Spotify alone when it is

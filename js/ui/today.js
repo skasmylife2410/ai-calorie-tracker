@@ -105,6 +105,7 @@ export function render(container) {
   const weighPrompt = viewingToday ? store.weighInPrompt() : null;
   container.innerHTML = `
     <div class="today-content">
+      <div id="home-radio" class="home-radio"></div>
       ${weekStripHtml(week)}
       <div id="ai-repair"></div>
       ${viewingToday ? "" : `

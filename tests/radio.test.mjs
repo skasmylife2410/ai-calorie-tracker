@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 const { stationAt, youtubeId, isoSeconds, decodeEntities, MAX_TRACK_S } = await import("../api/_radio.js");
 const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
-const { clock, offsetAt, advance, looksLikeLink, thumbOf, dotsOn, initialOf, songOf, placeWidget, placeCard, snapWidget, widgetShows, quietStep, eqLevels, DOT, CARD, QUIET_GRACE_MS, QUIET_LEAVE_MS, soundStep } = await import("../js/ui/radio.js");
+const { clock, offsetAt, advance, looksLikeLink, thumbOf, dotsOn, initialOf, songOf, placeWidget, placeCard, snapWidget, widgetShows, quietStep, eqLevels, DOT, CARD, QUIET_GRACE_MS, QUIET_LEAVE_MS, soundStep, radioPlace, pauseIsTheirs, queueChoices } = await import("../js/ui/radio.js");
 const { searchText, pickMatch } = await import("../js/ui/radio-spotify.js");
 
 const T0 = Date.parse("2026-12-19T15:00:00Z");
@@ -226,8 +226,51 @@ test("nothing of the old always-on pill is left, and the widget is built once an
   const css = await readFile(new URL("../css/app.css", import.meta.url), "utf8");
   assert.ok(!/is-idle/.test(src) && !/\.rdw\.is-idle/.test(css), "no silent pill");
   assert.match(src, /if \(fresh\) widget = buildWidget\(\);/, "glancing again must not restart the animation");
-  assert.match(src, /if \(!next\.show\) \{ removeWidget\(\{ fade: true \}\); return; \}/, "when the music ends it leaves");
+  assert.match(src, /if \(place !== "float"\) \{ removeWidget\(\{ fade: !R \}\); return; \}/, "when the music ends, or it is put away, it leaves");
   // the display is two layers of dots, the lit one cut a whole dot at a time
   assert.match(css, /\.rdw-eq i::after \{[^}]*clip-path: inset\(calc\(\(5 - var\(--s, 2\)\) \* var\(--p\)\) 0 0 0\);/);
   assert.match(css, /prefers-reduced-motion: reduce\) \{[\s\S]*?\.rdw-eq i::after, \.rdw-live::after, \.rdw\.is-beat \.rdw-dot \{ animation: none !important; \}/, "nothing dances for people who asked for less motion");
+});
+
+test("paused for everyone: the clock stands still, and nothing moves on meanwhile", () => {
+  const T = 1_800_000_000_000;
+  const song = { id: "a", startedAt: T, duration: 200, pausedAt: T + 60_000 };
+  // ten minutes into the pause it is still 60 s in, on every phone
+  assert.equal(offsetAt(song, T + 660_000), 60);
+  // and the next song has not taken over, though 200 s have long passed
+  const st = advance({ current: song, queue: [{ id: "b", duration: 100 }] }, T + 660_000);
+  assert.equal(st.current.id, "a");
+  assert.equal(st.queue.length, 1);
+  // not paused, the same moment is 660 s in and the queue has moved on
+  assert.equal(offsetAt({ ...song, pausedAt: undefined }, T + 660_000), 660);
+  assert.equal(advance({ current: { ...song, pausedAt: undefined }, queue: [{ id: "b", duration: 1000 }] }, T + 660_000).current.id, "b");
+});
+
+test("only a pause the person made pauses everyone, not one the phone made", () => {
+  const theirs = { visible: true, sinceHidden: 60_000, sinceUnmute: 60_000, ours: false };
+  assert.equal(pauseIsTheirs(theirs), true);
+  // the app went to the background (phones stop a hidden video), or has only just come back
+  assert.equal(pauseIsTheirs({ ...theirs, visible: false }), false);
+  assert.equal(pauseIsTheirs({ ...theirs, sinceHidden: 800 }), false);
+  // we had just asked the player for sound: a phone that refuses pauses instead
+  assert.equal(pauseIsTheirs({ ...theirs, sinceUnmute: 1200 }), false);
+  // we paused it ourselves, because someone else paused the radio
+  assert.equal(pauseIsTheirs({ ...theirs, ours: true }), false);
+});
+
+test("anyone can pick what plays next; only the person who added a song can take it out", () => {
+  const queue = [{ id: "a", by: "lina" }, { id: "b", by: "sam" }, { id: "c", by: "lina" }];
+  assert.deepEqual(queueChoices(queue, "a", "sam"), ["now"], "the first in line is already next");
+  assert.deepEqual(queueChoices(queue, "b", "sam"), ["now", "next", "remove"]);
+  assert.deepEqual(queueChoices(queue, "c", "sam"), ["now", "next"]);
+  assert.deepEqual(queueChoices(queue, "gone", "sam"), []);
+});
+
+test("with music on, the radio floats until it is put away; then it is a strip in Home", () => {
+  const base = { on: true, tunedIn: false, docked: false, closedIn: null };
+  assert.equal(radioPlace(base), "float");
+  assert.equal(radioPlace({ ...base, docked: true }), "dock", "put away by hand: it stays in Home");
+  assert.equal(radioPlace({ ...base, closedIn: "on" }), "dock", "stopped listening: it waits in Home for this music");
+  assert.equal(radioPlace({ ...base, tunedIn: true, docked: true }), "none", "listening: the radio itself is on screen");
+  assert.equal(radioPlace({ ...base, on: false, docked: true }), "none", "silence: nothing, anywhere");
 });

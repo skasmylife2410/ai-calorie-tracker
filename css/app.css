@@ -3446,6 +3446,11 @@ body:has(.meal-type-bar) .undo-toast { bottom: calc(212px + env(safe-area-inset-
 .lv-micbtn[aria-pressed="true"] { background: #F2F2F2; color: #0A0A0A; }
 .lv-michint { margin-top: 12px; font-size: 13px; line-height: 1.35; color: #E5E5EA; }
 .lv-michint[hidden] { display: none; }
+/* the back camera's lenses, while broadcasting: the chosen one has the ring */
+.lv-lenses { display: flex; justify-content: flex-end; gap: 6px; margin-top: 12px; }
+.lv-lenses[hidden] { display: none; }
+.lv-lens { min-width: 46px; height: 38px; padding: 0 12px; border: 0; border-radius: 19px; background: rgba(10,10,10,.5); color: #C8C8CC; font: inherit; font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.lv-lens[aria-pressed="true"] { color: #F2F2F2; box-shadow: inset 0 0 0 1.5px #F2F2F2; }
 .lv-hear { position: absolute; z-index: 3; left: 50%; top: 44%; transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: 8px;
   height: 48px; padding: 0 20px; border: 0; border-radius: 24px; background: #F2F2F2; color: #0A0A0A; font: inherit; font-size: 15px; font-weight: 600;
   white-space: nowrap; box-shadow: 0 4px 24px rgba(0,0,0,.35); }
@@ -3703,6 +3708,18 @@ html[data-ai-dock] .bottom-safe-spacer { height: 204px; }
 .rd-item-text small { font-size: 12.5px; color: #A3A3A8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rd-len { flex: none; font-size: 13px; color: #A3A3A8; }
 .rd-remove { width: 32px; height: 32px; }
+/* a waiting song is a button: a tap offers "play now", "play next" and (your own) "remove" */
+button.rd-item { width: 100%; border-left: 0; border-right: 0; border-bottom: 0; background: none; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.rd-item-more { flex: none; display: inline-flex; gap: 3px; padding: 14px 2px 14px 6px; }
+.rd-item-more i { width: 4px; height: 4px; border-radius: 50%; background: #A3A3A8; }
+/* pause sits beside skip; while the group is paused it is the one solid button: Resume */
+.rd-pause { margin-left: auto; }
+.rd-pause + .rd-skip { margin-left: 8px; }
+.rd-pause.is-primary { background: #F2F2F2; color: #0A0A0A !important; box-shadow: none; }
+.rd.is-paused .rd-air-dot { background: #5C5C60; }
+.rd.is-paused .rd-air-dot::after { display: none; }
+.rd.is-paused .rd-dots i.on { background: #A3A3A8; }
+.rd-add-msg .rd-text-btn { margin-left: 6px; padding: 2px 0; text-decoration: underline; text-underline-offset: 3px; }
 .rd-result-add { flex: none; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; box-shadow: inset 0 0 0 1.5px #F2F2F2; }
 .rd-result.is-added .rd-result-add { background: #F2F2F2; color: #0A0A0A; box-shadow: none; }
 .rd-result:disabled:not(.is-added) { opacity: .5; }
@@ -3727,14 +3744,23 @@ html[data-ai-dock] .bottom-safe-spacer { height: 204px; }
    touch; the strip under it is the handle. */
 .rd.is-float { width: 200px; z-index: 44; border-radius: 18px; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,.34), 0 0 0 1px rgba(255,255,255,.1); }
 .rd.is-float .rd-top, .rd.is-float .rd-body, .rd.is-float .rd-add, .rd.is-float .rd-air, .rd.is-float .rd-dots, .rd.is-float .rd-time { display: none; }
-.rd.is-float .rd-stage { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; touch-action: none; cursor: grab; }
+.rd.is-float .rd-stage { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; touch-action: none; cursor: grab; }
+/* the visualiser: a display of lamps under the song's name; a tap changes its style */
+.rd-vizbtn { display: block; width: 100%; margin: 14px 0 2px; padding: 0; border: 0; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.rd-vizbtn:focus-visible { outline: 2px solid #F2F2F2; outline-offset: 4px; border-radius: 6px; }
+.rd-viz { display: block; width: 100%; height: 64px; }
+.rd.is-silent .rd-vizbtn, .rd.is-float .rd-vizbtn { display: none; }
+@media (max-height: 700px) { .rd-viz { height: 44px; } .rd-vizbtn { margin-top: 10px; } }
+.rd-mini-pause, .rd-dockbtn, .rd-by-paused { display: none; }
+.rd.is-float .rd-by-paused { display: inline; }
+.rd.is-float .rd-dockbtn { display: grid; }
 .rd.is-float .rd-screen { grid-column: 1 / -1; width: 100%; aspect-ratio: 16 / 9; }
 .rd.is-float.is-silent .rd-screen { display: none; }
 .rd.is-float .rd-screen-msg { font-size: 11.5px; padding: 5px 8px; }
 .rd.is-float .rd-now { min-width: 0; padding: 8px 2px 9px 12px; }
 .rd.is-float .rd-title { font-size: 13.5px; white-space: nowrap; }
 .rd.is-float .rd-by { font-size: 11.5px; }
-.rd.is-float .rd-icon { width: 32px; height: 32px; background: none; }
+.rd.is-float .rd-icon { width: 30px; height: 32px; background: none; }
 .rd.is-float .rd-stop { margin-right: 4px; }
 .rd.is-dragging, .rdw.is-dragging { transition: none; cursor: grabbing; }
 .rd.is-gliding, .rdw.is-gliding { transition: left .3s cubic-bezier(.2,.8,.2,1), top .3s cubic-bezier(.2,.8,.2,1), opacity .25s ease; }
@@ -3816,11 +3842,66 @@ html[data-ai-dock] .bottom-safe-spacer { height: 204px; }
 .rdw.is-left .rdw-tag { right: auto; left: 22px; padding: 0 16px 0 44px; transform: translateX(-18px) scale(.94); transform-origin: 0 50%; }
 .rdw-tag b { font-size: 13.5px; } .rdw-tag small { font-size: 11.5px; }
 .rdw.is-dot.has-tag .rdw-tag { opacity: 1; transform: none; pointer-events: auto; }
+/* Put away, the radio is a strip in Home (its slot is under the context row), where it can be
+   listened to or taken out to float again. Same little device, lying flat. */
+.home-radio:empty { display: none; }
+/* first on the page, so it is the one that keeps clear of the phone's status bar */
+.home-radio { margin: max(8px, env(safe-area-inset-top)) 16px 0; }
+.today-content > .home-radio:not(:empty) + .week-row { padding-top: 6px; }
+/* Tuned in, shrunk and put away: the player itself lies in that slot, video on the left. It is
+   still the same fixed element (YouTube's frame can't be moved without restarting the song);
+   .rdk-hold keeps the page open under it. */
+.rdk-hold { width: 100%; }
+.rd.is-float.is-docked { left: 16px; right: 16px; width: auto; border-radius: 22px; box-shadow: 0 0 0 1px rgba(255,255,255,.1); transition: opacity .25s ease, transform .35s cubic-bezier(.2,.8,.2,1); }
+.rd.is-float.is-docked .rd-stage { grid-template-columns: min(200px, 54%) minmax(0, 1fr) auto auto auto auto; grid-template-rows: 1fr auto; cursor: default; touch-action: auto; }
+.rd.is-float.is-docked .rd-screen { grid-column: 1; grid-row: 1 / span 2; }
+.rd.is-float.is-docked .rd-now { grid-column: 2 / -1; grid-row: 1; align-self: start; padding: 12px 12px 0 14px; }
+.rd.is-float.is-docked .rd-title { font-size: 14.5px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.rd.is-float.is-docked .rd-mini-pause { grid-column: 3; display: grid; }
+.rd.is-float.is-docked .rd-icon { align-self: end; margin-bottom: 6px; }
+.rd.is-float.is-docked .rd-stop { margin-right: 6px; }
+.rdk { display: flex; align-items: center; gap: 4px; height: 60px; padding: 0 6px 0 8px; border-radius: 22px; background: #0A0A0A; color: #F2F2F2; box-shadow: 0 0 0 1px rgba(255,255,255,.1); }
+.rdk button { font: inherit; color: inherit; border: 0; background: none; padding: 0; margin: 0; cursor: pointer; }
+.rdk button:focus-visible { outline: 2px solid #F2F2F2; outline-offset: 2px; }
+.rdk-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; height: 100%; text-align: left; }
+.rdk-glyph { position: relative; flex: none; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: #151515; }
+.rdk-glyph .rdw-live { top: 0; right: 0; }
+.rdk-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.rdk-text b { font-size: 14.5px; font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rdk-text small { display: flex; align-items: center; gap: 5px; font-size: 12.5px; line-height: 1.25; color: #A3A3A8; white-space: nowrap; overflow: hidden; }
+.rdk-text small span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rdk-text small .lv-dot { margin-left: 3px; }
+.rdk-text small em { flex: none; font-style: normal; }
+.rdk-text small em::before { content: "· "; }
+.rdk-text small b { flex: none; font-family: "Doto", var(--sc-font-rounded); font-weight: 900; font-size: 14px; color: #F2F2F2; }
+/* the YouTube account note */
+.rd-note-title { display: block; margin-bottom: 4px; font-size: 14px; color: #F2F2F2; }
+.rd-note-who { display: block; margin-top: 10px; font-size: 12.5px; color: #A3A3A8; }
+.rd-note-actions { flex-wrap: wrap; }
+.rd-note a.rd-later { text-decoration: none; display: inline-flex; align-items: center; }
+.rdk .rdw-cta { height: 34px; padding: 0 14px 0 11px; }
+.rdk-pop { flex: none; width: 40px; height: 44px; display: grid; place-items: center; color: #A3A3A8 !important; }
+.rdk.is-waiting .rdw-eq i::after { animation: none; clip-path: inset(calc(4 * var(--p)) 0 0 0); }
+.rdk.is-waiting .rdw-live { background: #5C5C60; }
+.rdk.is-waiting .rdw-live::after { display: none; }
+.rdk.is-new { animation: rdk-new .5s cubic-bezier(.2,1.2,.3,1); }
+@keyframes rdk-new { from { transform: scale(.94); opacity: 0; } }
+@media (max-width: 359px) { .rdk .rdw-cta .icon { display: none; } .rdk .rdw-cta { padding: 0 12px; } }
+
+/* dragging the floating radio: a place to drop it that puts it away into Home */
+.rd-dock-target { position: fixed; z-index: 43; left: 50%; bottom: calc(118px + env(safe-area-inset-bottom, 0px)); display: inline-flex; align-items: center; gap: 8px; height: 48px; padding: 0 18px 0 14px; border-radius: 24px;
+  background: #0A0A0A; color: #F2F2F2; font-size: 14px; font-weight: 600; white-space: nowrap; box-shadow: 0 8px 24px rgba(0,0,0,.3), 0 0 0 1px rgba(255,255,255,.14);
+  opacity: 0; transform: translate(-50%, 14px); transition: opacity .2s ease, transform .25s cubic-bezier(.3,.7,.2,1), box-shadow .15s ease; pointer-events: none; }
+.rd-dock-target.is-in { opacity: 1; transform: translate(-50%, 0); }
+.rd-dock-target.is-over { transform: translate(-50%, 0) scale(1.06); box-shadow: 0 8px 24px rgba(0,0,0,.3), 0 0 0 2px #F2F2F2; }
+.rdw.is-over-dock { opacity: .55; }
+
 /* neither covers a sheet (they're under it) or a full-screen camera or live */
 body:has(.fullscreen-cover.visible) .rd.is-float, body:has(.fullscreen-cover.visible) .rdw { opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) {
   .rd-air-dot::after, .rd-now.is-new .rd-title, .rd-now.is-new .rd-by { animation: none; }
-  .rd, .rd-dots i, .rdw, .rd.is-gliding, .rdw.is-gliding, .rdw-card, .rdw-dot, .rdw-tag { transition: none !important; }
+  .rd, .rd-dots i, .rdw, .rd.is-gliding, .rdw.is-gliding, .rdw-card, .rdw-dot, .rdw-tag, .rd-dock-target { transition: none !important; }
+  .rdk.is-new { animation: none; }
   /* nothing dances: the display shows a still wave, and the light doesn't pulse */
   .rdw-eq i::after, .rdw-live::after, .rdw.is-beat .rdw-dot { animation: none !important; }
 }

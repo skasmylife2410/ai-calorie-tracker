@@ -13,6 +13,9 @@
 // POST { op: "radioSearch", q }                      -> { ok, results }   needs YOUTUBE_API_KEY
 // POST { op: "radioReport", id, duration }           -> { ok }            a phone learned the song's length
 // POST { op: "radioSkip", id }                       -> { ok }
+// POST { op: "radioPause", id } / "radioResume"      -> { ok }            the song on air, for everyone
+// POST { op: "radioNext", id }                       -> { ok }            a waiting song moves up to play next
+// POST { op: "radioPlayNow", id }                    -> { ok }            a waiting song starts now, in place of the one on air
 // POST { op: "radioRemove", id }                     -> { ok }            your own song, before it plays
 // POST { op: "radioLeave", group }                   -> { ok }
 
@@ -28,6 +31,7 @@ export const MAX_MINE = 10;             // of them, from one person
 export const MAX_TRACK_S = 15 * 60;     // a song, not a two-hour mix
 const UNKNOWN_LENGTH_S = 8 * 60;        // until a phone reports the real length
 const GAP_MS = 20 * 1000;               // the next song follows on if the last ended this recently
+export const PAUSE_MAX_MS = 30 * 60 * 1000; // a song left paused this long is over: the queue moves on
 const ALIVE_MS = 45 * 1000;             // tuned in = asked within this long
 const NOTIFY_EVERY_MS = 2 * 3600 * 1000;
 const SEARCHES_PER_HOUR = 30;
@@ -56,17 +60,28 @@ export function isoSeconds(iso) {
   return m ? (Number(m[1]) || 0) * 3600 + (Number(m[2]) || 0) * 60 + (Number(m[3]) || 0) : 0;
 }
 
+/** Where a waiting song stands in the queue: where someone moved it to, else when it was added. */
+const placeOf = (t) => String(t.sort_at || t.added_at || "");
+
 /**
  * Where the station is at `now`: which song is playing, what's queued, and what has to be written
- * down (songs that ended, a song that starts). `tracks` are the unfinished ones, oldest first.
+ * down (songs that ended, a song that starts). `tracks` are the unfinished ones.
  * A waiting song only starts while someone is tuned in (`listening`), so a queue nobody is
  * hearing waits for the first listener instead of playing to an empty room.
+ * A paused song (paused_at) stays on air with its clock standing still, for everyone, until
+ * someone resumes it; left paused for PAUSE_MAX_MS it is over and the queue moves on.
  */
 export function stationAt(tracks, now, { listening = false } = {}) {
   const changes = [];
   let cursor = null; // when the previous song ended, if it did just now
   let current = null;
-  const list = [...(tracks ?? [])].sort((a, b) => String(a.added_at).localeCompare(String(b.added_at)));
+  const all = tracks ?? [];
+  // songs already started come first (by when they started), then the waiting ones in queue
+  // order; a waiting song that was moved up must never jump ahead of the one on air
+  const list = [
+    ...all.filter((t) => t.started_at).sort((a, b) => String(a.started_at).localeCompare(String(b.started_at))),
+    ...all.filter((t) => !t.started_at).sort((a, b) => placeOf(a).localeCompare(placeOf(b)) || String(a.added_at).localeCompare(String(b.added_at))),
+  ];
   let i = 0;
   for (; i < list.length; i += 1) {
     const t = { ...list[i] };
@@ -76,6 +91,13 @@ export function stationAt(tracks, now, { listening = false } = {}) {
       started = cursor !== null && now - cursor < GAP_MS ? cursor : now;
       t.started_at = new Date(started).toISOString();
       changes.push({ id: t.id, started_at: t.started_at });
+    }
+    if (t.paused_at) {
+      const paused = Date.parse(t.paused_at);
+      if (now - paused < PAUSE_MAX_MS) { current = t; i += 1; break; } // on air, standing still
+      changes.push({ id: t.id, ended_at: new Date(now).toISOString() });
+      cursor = null; // after a pause that long the next song starts afresh
+      continue;
     }
     const length = (Number(t.duration_s) > 0 ? Number(t.duration_s) : UNKNOWN_LENGTH_S) * 1000;
     if (started + length <= now) {
@@ -88,6 +110,17 @@ export function stationAt(tracks, now, { listening = false } = {}) {
     break;
   }
   return { current, queue: list.slice(i).filter((t) => !t.started_at), changes };
+}
+
+/** When a paused song started, counted as if it had never stopped: moved forward by the pause. */
+export function resumedStart(startedAt, pausedAt, now) {
+  return new Date(Date.parse(startedAt) + Math.max(0, now - Date.parse(pausedAt))).toISOString();
+}
+
+/** The place that puts a song ahead of every other waiting one. */
+export function frontPlace(waiting) {
+  const first = waiting.map(placeOf).filter(Boolean).sort()[0];
+  return new Date((first ? Date.parse(first) : Date.now()) - 1000).toISOString();
 }
 
 const fail = (errorType, message) => ({ ok: false, errorType, message });
@@ -123,6 +156,7 @@ const publicTrack = (t, names) => (t ? {
   duration: Number(t.duration_s) > 0 ? Number(t.duration_s) : null,
   startedAt: t.started_at ? Date.parse(t.started_at) : null,
   by: t.added_by, byName: names.get(t.added_by) ?? t.added_by,
+  ...(t.paused_at ? { pausedAt: Date.parse(t.paused_at), pausedBy: t.paused_by ?? null, pausedByName: names.get(t.paused_by) ?? t.paused_by ?? null } : {}),
 } : null);
 
 /** Title, channel and length of a video: YouTube's Data API when there's a key, else oEmbed (no length). */
@@ -229,6 +263,35 @@ export async function handleRadio(op, me, body) {
     }
   }
 
+  if (op === "radioPause" || op === "radioResume") {
+    const t = await trackOf(body.id, me);
+    if (!t || !t.started_at || t.ended_at) return fail("notPlaying", "That song isn't playing.");
+    // each only lands if the song is still in the state this phone saw: two people pressing
+    // at once pause it once, and nobody's stale button un-pauses what another just paused
+    if (op === "radioPause") {
+      if (!t.paused_at) await patch("snapcal_radio_tracks", { id: `eq.${t.id}`, ended_at: "is.null", paused_at: "is.null" }, { paused_at: new Date().toISOString(), paused_by: me });
+    } else if (t.paused_at) {
+      await patch("snapcal_radio_tracks", { id: `eq.${t.id}`, ended_at: "is.null", paused_at: `eq.${t.paused_at}` },
+        { started_at: resumedStart(t.started_at, t.paused_at, Date.now()), paused_at: null, paused_by: null });
+    }
+    return { ok: true };
+  }
+
+  if (op === "radioNext" || op === "radioPlayNow") {
+    const t = await trackOf(body.id, me);
+    if (!t || t.ended_at) return fail("notFound", "That song isn't in the queue any more.");
+    if (t.started_at) return fail("playing", "That song is already playing.");
+    const rows = await unfinished(t.group_id);
+    await patch("snapcal_radio_tracks", { id: `eq.${t.id}`, started_at: "is.null" }, { sort_at: frontPlace(rows.filter((r) => !r.started_at && r.id !== t.id)) });
+    if (op === "radioPlayNow") {
+      // the song on air (paused or not) gives way; the chosen one starts at the next listener's ask
+      for (const on of rows.filter((r) => r.started_at)) {
+        await patch("snapcal_radio_tracks", { id: `eq.${on.id}`, ended_at: "is.null" }, { ended_at: new Date().toISOString(), skipped_by: me, paused_at: null });
+      }
+    }
+    return { ok: true };
+  }
+
   if (op === "radioReport" || op === "radioSkip" || op === "radioRemove") {
     const t = await trackOf(body.id, me);
     if (!t) return fail("notFound", "That song isn't in the queue any more.");
@@ -309,7 +372,7 @@ export async function handleRadio(op, me, body) {
       station(group, { listening }),
       select("snapcal_radio_listeners", { select: "username,source", group_id: `eq.${group}`, seen_at: `gte.${new Date(Date.now() - ALIVE_MS).toISOString()}`, limit: "50" }),
     ]);
-    const people = [...new Set([...seen.map((l) => l.username), state.current?.added_by, ...state.queue.map((t) => t.added_by)].filter(Boolean))];
+    const people = [...new Set([...seen.map((l) => l.username), state.current?.added_by, state.current?.paused_by, ...state.queue.map((t) => t.added_by)].filter(Boolean))];
     const names = new Map(await Promise.all(people.map(async (u) => [u, await displayName(u)])));
     return {
       ok: true,

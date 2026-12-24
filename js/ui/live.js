@@ -14,6 +14,7 @@
 // (MAX_WATCHING on the server). Nothing is recorded.
 
 import { t } from "../i18n.js";
+import { backLenses, zoomSteps, zoomLabel } from "./live-lens.js";
 import { apiFetch } from "../net.js";
 import { icon } from "./icons.js";
 import { openSheet, openFullScreenCover, navBar, wireNavBar } from "./sheet.js";
@@ -464,6 +465,7 @@ function startLive({ group, muscle }) {
           <div class="lv-word" id="lv-word">${esc(t(`live.muscles.${muscle}`))}</div>
           <div class="lv-meta" id="lv-meta">${t("live.you")}</div>
           <div class="lv-michint" id="lv-michint">${t("live.micHint")}</div>
+          <div class="lv-lenses" id="lv-lenses" role="group" aria-label="${t("live.lens")}" hidden></div>
           <div class="lv-host-row">
             <form class="lv-say" autocomplete="off">
               <input class="lv-input" name="c" maxlength="${COMMENT_MAX}" enterkeyhint="send" placeholder="${t("live.reply")}" aria-label="${t("live.reply")}" />
@@ -499,18 +501,55 @@ function startLive({ group, muscle }) {
         rememberMic(micOn);
       };
       $("lv-mic").addEventListener("click", () => setMic(!micOn));
+      /** Swaps the camera being sent (the other side, or another lens) without interrupting the live. */
+      const swapCamera = async (which) => {
+        const fresh = await navigator.mediaDevices.getUserMedia({ video: { ...which, ...VIDEO_SHAPE, frameRate: { ideal: 24, max: 30 } } });
+        const track = fresh.getVideoTracks()[0];
+        await upright(track);
+        const old = stream.getVideoTracks()[0];
+        for (const pc of peers.values()) pc.getSenders().find((s) => s.track?.kind === "video")?.replaceTrack(track);
+        stream.removeTrack(old); old.stop(); stream.addTrack(track);
+      };
       $("lv-flip").addEventListener("click", async () => {
         try {
           facing = facing === "user" ? "environment" : "user";
-          const fresh = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, ...VIDEO_SHAPE, frameRate: { ideal: 24, max: 30 } } });
-          const track = fresh.getVideoTracks()[0];
-          await upright(track);
-          const old = stream.getVideoTracks()[0];
-          for (const pc of peers.values()) pc.getSenders().find((s) => s.track?.kind === "video")?.replaceTrack(track);
-          stream.removeTrack(old); old.stop(); stream.addTrack(track);
+          await swapCamera({ facingMode: facing });
           $("lv-self").classList.toggle("is-mirror", facing === "user");
           $("lv-self-bg").classList.toggle("is-mirror", facing === "user");
-        } catch { /* keep the camera it had */ }
+        } catch { facing = facing === "user" ? "environment" : "user"; /* keep the camera it had */ }
+        drawLenses();
+      });
+
+      // The back camera's lenses: the wide one, the normal one, the tele one (js/ui/live-lens.js).
+      // Phones that name each camera are switched by camera; phones that don't are zoomed.
+      const lensNames = { auto: "Auto", ultra: "0.5×", wide: "1×", tele: "Tele" };
+      let lensBusy = false;
+      const drawLenses = async () => {
+        const row = $("lv-lenses");
+        const track = stream?.getVideoTracks()[0];
+        if (!row || !track || facing !== "environment") { if (row) row.hidden = true; return; }
+        let devices = [];
+        try { devices = await navigator.mediaDevices.enumerateDevices(); } catch { /* none to offer */ }
+        const now = track.getSettings?.() ?? {};
+        const cams = backLenses(devices);
+        const steps = cams.length ? [] : zoomSteps(track.getCapabilities?.().zoom);
+        const chips = cams.length
+          ? cams.map((c) => ({ key: `d:${c.deviceId}`, label: lensNames[c.lens], name: t(`live.lenses.${c.lens}`), on: c.deviceId === now.deviceId }))
+          : steps.map((z) => ({ key: `z:${z}`, label: zoomLabel(z), name: zoomLabel(z), on: Math.abs((Number(now.zoom) || 1) - z) < 0.06 }));
+        row.hidden = chips.length === 0;
+        row.innerHTML = chips.map((c) => `<button type="button" class="lv-lens" data-lens="${esc(c.key)}" aria-pressed="${c.on}" aria-label="${esc(c.name)}">${esc(c.label)}</button>`).join("");
+      };
+      $("lv-lenses").addEventListener("click", async (e) => {
+        const b = e.target.closest("[data-lens]");
+        if (!b || lensBusy || !stream) return;
+        lensBusy = true;
+        const value = b.dataset.lens.slice(2);
+        try {
+          if (b.dataset.lens.startsWith("z:")) await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ zoom: Number(value) }] });
+          else await swapCamera({ deviceId: { exact: value } });
+        } catch { /* that lens can't be opened right now: stay on the one it had */ }
+        lensBusy = false;
+        drawLenses();
       });
 
       const chat = chatView(panel, t("live.you"));
@@ -554,6 +593,7 @@ function startLive({ group, muscle }) {
         if (ended) { stream.getTracks().forEach((tr) => tr.stop()); return; }
         $("lv-self").srcObject = stream;
         $("lv-self-bg").srcObject = stream;
+        drawLenses();
         if (micWanted()) setMic(true); // they talked last time: the mic comes back on
         // a moment to get set: 3 · 2 · 1 in big dot-matrix, then LIVE (the group hears about it then)
         status("");

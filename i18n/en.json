@@ -1796,7 +1796,14 @@
     "micOffShort": "Mic off",
     "micHint": "Your mic is off: viewers see you but can't hear you. Tap Mic to talk.",
     "tapToHear": "Tap to hear {name}",
-    "isLive": "{name} is live"
+    "isLive": "{name} is live",
+    "lens": "Camera lens",
+    "lenses": {
+      "auto": "Automatic",
+      "ultra": "Ultra wide",
+      "wide": "Normal",
+      "tele": "Telephoto"
+    }
   },
   "plans": {
     "planned": "Planned",
@@ -1919,7 +1926,12 @@
       "link": "Have YouTube Premium? Remove the ads",
       "how": "The ads come from YouTube. They stop if you pay for YouTube Premium and are signed in to YouTube in this browser, with that account. On iPhone, YouTube often doesn't recognise the sign-in inside Boca0, so the ads can stay.",
       "signIn": "Sign in to YouTube",
-      "later": "Not now"
+      "later": "Close",
+      "account": "YouTube account",
+      "switch": "Switch account",
+      "signOut": "Sign out",
+      "reload": "Reload the video",
+      "who": "Your YouTube sign-in is kept by the phone's browser, not by Boca0. If it asks again after an update, tap Reload the video; if nothing changes, the browser didn't keep it."
     },
     "forEveryone": "For everyone",
     "withPremium": "With Premium",
@@ -1951,6 +1963,18 @@
     },
     "hide": "Hide the radio",
     "waitingShort": "Queued",
-    "tapSound": "No sound: tap the video to turn it on"
+    "tapSound": "No sound: tap the video to turn it on",
+    "pause": "Pause",
+    "resume": "Resume",
+    "paused": "Paused",
+    "pausedBy": "Paused by {name}",
+    "choose": "Options",
+    "playNow": "Play now",
+    "playNext": "Play next",
+    "dock": "Keep on Home",
+    "undock": "Float it",
+    "docked": "The radio is on Home now",
+    "see": "Show",
+    "vizNext": "Change visualiser"
   }
 }
