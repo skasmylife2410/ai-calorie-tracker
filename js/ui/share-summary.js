@@ -94,7 +94,7 @@ export function weekSummary(date = new Date()) {
       ts, key: localDateString(ts), logged: list.length > 0, meals: list.length,
       calories: Math.round(tot.calories), proteinG: tot.proteinG,
       goal: store.dayEnergy(ts).adjustedTarget,
-      workouts: ex.length,
+      workouts: ex.filter((x) => x.kind !== "day").length,
       minutes: ex.reduce((n, x) => n + (Number(x.minutes) || 0), 0),
       burned: ex.reduce((n, x) => n + (Number(x.caloriesBurned) || 0), 0),
       water: store.getWaterEntryForDay(ts).glasses ?? 0,

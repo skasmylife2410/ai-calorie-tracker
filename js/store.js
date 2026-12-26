@@ -1631,7 +1631,8 @@ export function applyRemoteExercise(data, remoteUpdatedAt) {
   // A workout a watch sent without saying what it burned (api/_watch.js): estimated here, the
   // way exercise logged by hand is. The fresh updatedAt sends the number back to the server, so
   // the group's page shows it too.
-  if (row.source === "watch" && !(row.caloriesBurned > 0) && row.minutes > 0) {
+  // (not one whose calories are already inside the watch's figure for the day)
+  if (row.source === "watch" && row.kind !== "day" && row.watch?.inDay !== true && !(row.caloriesBurned > 0) && row.minutes > 0) {
     const kcal = estimateCaloriesBurned({ activity: row.activity, minutes: row.minutes, intensity: row.intensity, ...bodyOf(getProfile()) });
     if (kcal > 0) row = { ...row, caloriesBurned: kcal, kcalEntered: false, updatedAt: Math.max(Date.now(), stamp + 1) };
   }
@@ -1828,8 +1829,9 @@ export const SUMMARY_DAYS = 30;
 export function daySummary(date = new Date()) {
   const entries = entriesForDay(date);
   const totals = totalsForDay(date);
-  const workouts = exerciseForDay(date);
-  const burned = workouts.reduce((sum, e) => sum + (e.caloriesBurned || 0), 0);
+  const all = exerciseForDay(date);
+  const burned = all.reduce((sum, e) => sum + (e.caloriesBurned || 0), 0);
+  const workouts = all.filter((e) => e.kind !== "day"); // a watch's day total is calories, not a workout
   const split = { morning: 0, afternoon: 0, evening: 0 };
   for (const e of entries) {
     const h = new Date(e.timestamp).getHours();

@@ -264,12 +264,22 @@ export function exerciseRowsHtml(date = new Date()) {
   return rows
     .map((e) => {
       const label = ACTIVITIES.find((a) => a.key === e.activity)?.emoji ?? "✨";
+      const credit = exerciseCredit(e.caloriesBurned || 0, store.exerciseCreditRatio());
+      // From a watch (api/_watch.js): the day's own line carries the watch's steps and active
+      // calories; a workout on such a day shows its minutes only, its calories being in that line.
+      const isDay = e.kind === "day";
+      const name = isDay ? t("watch.dayName") : e.name || activityLabel(e.activity);
+      const sub = isDay
+        ? [e.steps > 0 ? t("watch.daySteps", { n: formatNumber(e.steps) }) : "", e.caloriesBurned > 0 ? t("exercise.rowSubKcal", { burned: e.caloriesBurned, credit }) : ""].filter(Boolean).join(" · ")
+        : e.watch?.inDay === true
+          ? t("watch.inDay", { minutes: e.minutes })
+          : t(e.minutes > 0 ? "exercise.rowSub" : "exercise.rowSubKcal", { minutes: e.minutes, burned: e.caloriesBurned || 0, credit });
       return `
-        <div class="ex-row card" data-exercise-id="${e.id}">
-          <div class="ex-row-icon"><span class="ex-emoji">${label}</span><span class="ex-glyph">${icon("dumbbell", { size: 18 })}</span></div>
+        <div class="ex-row card${isDay ? " is-watch-day" : ""}" data-exercise-id="${e.id}">
+          <div class="ex-row-icon"><span class="ex-emoji">${isDay ? "⌚" : label}</span><span class="ex-glyph">${icon("dumbbell", { size: 18 })}</span></div>
           <div class="ex-row-text">
-            <div class="ex-row-name">${escapeHtml(e.name || activityLabel(e.activity))}${e.source === "watch" ? `<span class="ex-row-from">${t("watch.tag")}</span>` : ""}</div>
-            <div class="ex-row-sub">${t(e.minutes > 0 ? "exercise.rowSub" : "exercise.rowSubKcal", { minutes: e.minutes, burned: e.caloriesBurned || 0, credit: exerciseCredit(e.caloriesBurned || 0, store.exerciseCreditRatio()) })}</div>
+            <div class="ex-row-name">${escapeHtml(name)}${e.source === "watch" && !isDay ? `<span class="ex-row-from">${t("watch.tag")}</span>` : ""}</div>
+            <div class="ex-row-sub">${sub}</div>
           </div>
           <button type="button" class="ex-row-del" data-delete-exercise="${e.id}" aria-label="${t("app.delete")}">${icon("trashFill", { size: 16 })}</button>
         </div>`;

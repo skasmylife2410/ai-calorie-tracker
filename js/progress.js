@@ -49,7 +49,7 @@ export function buildDays({ days, now = Date.now(), foods = [], exercise = [], w
   }
   for (const x of exercise) {
     const b = bucket(localDateString(x.timestamp));
-    b.workouts += 1;
+    if (x.kind !== "day") b.workouts += 1; // a watch's day total is calories, not a workout
     b.minutes += Number(x.minutes) || 0;
     b.burned += Number(x.caloriesBurned) || 0;
   }
@@ -208,7 +208,7 @@ export function milestones({ foods = [], exercise = [], weights = [], goal = "ma
   });
 
   // workouts
-  [...exercise].sort((a, b) => a.timestamp - b.timestamp).forEach((x, i) => {
+  exercise.filter((x) => x.kind !== "day").sort((a, b) => a.timestamp - b.timestamp).forEach((x, i) => {
     if (WORKOUT_MARKS.includes(i + 1)) out.push({ ts: x.timestamp, kind: "workouts", vars: { n: i + 1 } });
   });
 

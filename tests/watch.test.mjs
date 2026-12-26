@@ -51,7 +51,7 @@ globalThis.fetch = async (url, opts = {}) => {
   throw new Error(`mock: ${method}`);
 };
 
-const { typeName, activityOf, prettyType, numberOf, minutesOf, localDay, parseWatch, kcalInside, mergeBuckets, workoutId, watchIn, watchOp, watchKeyOf } = await import("../api/_watch.js");
+const { spanTotal, dayId, dayEntryFor, typeName, activityOf, prettyType, numberOf, minutesOf, localDay, parseWatch, kcalInside, mergeBuckets, workoutId, watchIn, watchOp, watchKeyOf } = await import("../api/_watch.js");
 const { default: syncHandler } = await import("../api/sync.js");
 const mockRes = () => ({ code: 200, body: null, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } });
 
@@ -129,14 +129,15 @@ test("a delivery is read whichever app sent it, and junk is left out", () => {
   assert.equal(hc.workouts.length, 1);
   assert.deepEqual({ ...hc.workouts[0] }, { type: "EXERCISE_TYPE_RUNNING", start: Date.parse("2026-12-24T12:00:00Z"), end: Date.parse("2026-12-24T12:42:00Z"), minutes: 42, kcal: null, rid: "abc-1", day: "2026-12-24" });
   assert.deepEqual(hc.buckets, [[Date.parse("2026-12-24T12:00:00Z"), Date.parse("2026-12-24T12:20:00Z"), 120.4]]);
+  assert.deepEqual(hc.days, { "2026-12-24": { kcal: [[Date.parse("2026-12-24T12:00:00Z"), Date.parse("2026-12-24T12:20:00Z"), 120.4]], steps: [] }, "2026-12-20": { kcal: [[Date.parse("2026-12-20T12:00:00Z"), Date.parse("2026-12-20T12:20:00Z"), 80]], steps: [] } }, "each reading is filed under the day it began on, where the person was");
 
   const simple = parseWatch({ workouts: [{ type: "Traditional Strength Training", start: "2026-12-24T18:00:00-05:00", minutes: "55", kcal: "310 kcal" }] }, NOW + 5 * 3600 * 1000);
   assert.equal(simple.workouts.length, 1);
   assert.equal(simple.workouts[0].minutes, 55);
   assert.equal(simple.workouts[0].kcal, 310);
   assert.equal(simple.workouts[0].end - simple.workouts[0].start, 55 * 60000, "no end given: start plus the minutes");
-  assert.deepEqual(parseWatch(null, NOW), { workouts: [], buckets: [] });
-  assert.deepEqual(parseWatch({ exercise: "x", active_calories: 5 }, NOW), { workouts: [], buckets: [] });
+  assert.deepEqual(parseWatch(null, NOW), { workouts: [], buckets: [], days: {} });
+  assert.deepEqual(parseWatch({ exercise: "x", active_calories: 5, steps: "many" }, NOW), { workouts: [], buckets: [], days: {} });
 });
 
 test("what a workout burned is the active-calorie readings taken during it, never a share of a longer one", () => {
@@ -153,26 +154,103 @@ test("what a workout burned is the active-calorie readings taken during it, neve
   assert.deepEqual(kept, [[t("12:20"), t("12:40"), 120], [t("12:00"), t("12:20"), 100]], "no repeats, nothing older than two days, newest first");
 });
 
-test("what Zepp really sends: numbered types and one calorie figure for the day", async () => {
+test("a day's total, however the watch's app cuts the day up", () => {
+  const t = (hm) => Date.parse(`2026-12-24T${hm}:00Z`);
+  assert.equal(spanTotal([]).total, 0);
+  // one figure for the day that grows as the day goes on (Zepp): the latest stands, they are not added
+  assert.equal(spanTotal([[t("08:00"), t("15:00"), 173.6], [t("08:00"), t("18:00"), 250], [t("08:00"), t("12:00"), 90]]).total, 250);
+  // pieces that follow one another are added
+  assert.equal(spanTotal([[t("08:00"), t("15:00"), 173.6], [t("15:00"), t("18:00"), 76.4]]).total, 250);
+  // the same piece told twice counts once; of two that end together, the larger
+  assert.equal(spanTotal([[t("08:00"), t("15:00"), 173.6], [t("08:00"), t("15:00"), 173.6], [t("08:00"), t("15:00"), 180]]).total, 180);
+  // a small piece inside a figure that already covers it adds nothing
+  assert.equal(spanTotal([[t("08:00"), t("15:00"), 173.6], [t("14:00"), t("15:00"), 20]]).total, 173.6);
+  // a watch that reports by the minute: added up, and folded into one reading so the entry stays small
+  const minutes = Array.from({ length: 300 }, (_, i) => [t("08:00") + i * 60000, t("08:00") + (i + 1) * 60000, 1.5]);
+  const folded = spanTotal(minutes);
+  assert.equal(folded.total, 450);
+  assert.deepEqual(folded.kept, [[t("08:00"), t("13:00"), 450]]);
+  assert.equal(spanTotal([...folded.kept, [t("09:00"), t("09:01"), 1.5], [t("13:00"), t("13:01"), 2]]).total, 452, "a minute it already has adds nothing; a new one does");
+
+  const entry = dayEntryFor("aelson", "2026-12-24", { kcal: [[t("08:00"), t("18:00"), 319.4]], steps: [[t("08:00"), t("18:00"), 8000]] }, NOW);
+  assert.equal(entry.id, dayId("aelson", "2026-12-24"));
+  assert.match(entry.id, /^[0-9a-zA-Z-]{1,64}$/);
+  assert.equal(entry.kind, "day");
+  assert.equal(entry.caloriesBurned, 319);
+  assert.equal(entry.steps, 8000);
+  assert.equal(entry.minutes, 0, "a day is not a session");
+  assert.equal(entry.kcalEntered, true, "the watch's own figure is never re-estimated");
+  assert.equal(entry.timestamp, t("08:00") + 60000, "inside that day");
+  assert.equal(dayEntryFor("aelson", "2026-12-24", { kcal: [], steps: [] }, NOW), null);
+});
+
+test("what Zepp really sends: numbered types, and one calorie figure and one step count for the day", async () => {
   reset();
   const { key } = await watchOp("watchLink", "aelson");
   const now = Date.now();
   const iso = (ms) => new Date(ms).toISOString();
+  const dayStart = now - 15 * 3600 * 1000;
+  const day = iso(dayStart).slice(0, 10);
   const run = now - 8 * 3600 * 1000;
-  const out = await quiet(() => watchIn(key, {
+  const runDay = iso(run).slice(0, 10);
+  const first = await quiet(() => watchIn(key, {
     timestamp: iso(now), app_version: "1.9.40", timezone: "UTC",
-    steps: [{ count: 9000, start_time: iso(now - 15 * 3600 * 1000), end_time: iso(now) }],
-    active_calories: [{ calories: 173.6, start_time: iso(now - 15 * 3600 * 1000), end_time: iso(now) }],
-    total_calories: [{ calories: 1900, start_time: iso(now - 15 * 3600 * 1000), end_time: iso(now) }],
+    steps: [{ count: 6100, start_time: iso(dayStart), end_time: iso(now - 3600 * 1000) }],
+    active_calories: [{ calories: 173.6, start_time: iso(dayStart), end_time: iso(now - 3600 * 1000) }],
+    total_calories: [{ calories: 1900, start_time: iso(dayStart), end_time: iso(now - 3600 * 1000) }],
     exercise: [{ type: "56", start_time: iso(run), end_time: iso(run + 35 * 60000), duration_seconds: 2111, metadata: { id: "a271" } }],
   }));
-  assert.deepEqual(out.body, { ok: true, workouts: 1, added: 1, updated: 0 });
-  const d = DB.snapcal_exercise[0].data;
-  assert.equal(d.activity, "run", "56 is a run");
-  assert.equal(d.minutes, 35);
-  assert.equal(d.caloriesBurned, 0, "the day's figure is not shared out by the clock: the phone estimates the run");
-  assert.equal(d.kcalEntered, false);
-  assert.equal(d.watch.type, "RUNNING");
+  assert.equal(first.status, 200);
+  assert.equal(first.body.workouts, 1);
+  const byKind = () => ({ day: DB.snapcal_exercise.find((r) => r.id === dayId("aelson", day))?.data, run: DB.snapcal_exercise.find((r) => r.id === workoutId("aelson", run))?.data });
+  let got = byKind();
+  assert.equal(got.day.caloriesBurned, 174, "the watch's active calories for the day");
+  assert.equal(got.day.steps, 6100);
+  assert.equal(got.run.activity, "run", "56 is a run");
+  assert.equal(got.run.minutes, 35);
+  assert.equal(got.run.watch.type, "RUNNING");
+  if (runDay === day) {
+    assert.equal(got.run.caloriesBurned, 0, "the run is inside the day's figure: no calories of its own");
+    assert.equal(got.run.kcalEntered, true, "and nothing re-estimates it");
+    assert.equal(got.run.watch.inDay, true);
+  }
+
+  // later the same day: the day's figure has grown; the run is not sent again
+  const dayStamp = DB.snapcal_exercise.find((r) => r.id === dayId("aelson", day)).updated_at;
+  await new Promise((r) => setTimeout(r, 5));
+  await quiet(() => watchIn(key, {
+    steps: [{ count: 8000, start_time: iso(dayStart), end_time: iso(now) }],
+    active_calories: [{ calories: 319, start_time: iso(dayStart), end_time: iso(now) }],
+  }));
+  got = byKind();
+  assert.equal(got.day.caloriesBurned, 319, "the later figure replaces the earlier one, it is not added to it");
+  assert.equal(got.day.steps, 8000);
+  assert.notEqual(DB.snapcal_exercise.find((r) => r.id === dayId("aelson", day)).updated_at, dayStamp, "so the phone is told");
+  assert.equal(DB.snapcal_exercise.filter((r) => r.data.kind === "day" && r.day === day).length, 1, "still one entry for the day");
+
+  // the same figures again: nothing is written
+  const before = JSON.stringify(DB.snapcal_exercise);
+  await quiet(() => watchIn(key, { steps: [{ count: 8000, start_time: iso(dayStart), end_time: iso(now) }], active_calories: [{ calories: 319, start_time: iso(dayStart), end_time: iso(now) }] }));
+  assert.equal(JSON.stringify(DB.snapcal_exercise), before);
+
+  // a phone on an older version estimated the run and sent that back: the next delivery puts it right
+  if (runDay === day) {
+    const row = DB.snapcal_exercise.find((r) => r.id === workoutId("aelson", run));
+    row.data = { ...row.data, caloriesBurned: 391, kcalEntered: false };
+    await quiet(() => watchIn(key, { active_calories: [{ calories: 330, start_time: iso(dayStart), end_time: iso(now + 60000) }] }));
+    got = byKind();
+    assert.equal(got.day.caloriesBurned, 330);
+    assert.equal(got.run.caloriesBurned, 0, "counted once, inside the day");
+    // a new workout on a day that already has its figure, in a delivery that says nothing new about the day
+    const walk = now - 2 * 3600 * 1000;
+    if (iso(walk).slice(0, 10) === day) {
+      await quiet(() => watchIn(key, { exercise: [{ type: "79", start_time: iso(walk), end_time: iso(walk + 30 * 60000), duration_seconds: 1800 }] }));
+      const w = DB.snapcal_exercise.find((r) => r.id === workoutId("aelson", walk)).data;
+      assert.equal(w.activity, "walk");
+      assert.equal(w.caloriesBurned, 0);
+      assert.equal(w.watch.inDay, true);
+    }
+  }
 });
 
 test("each person has one private link; changing it stops the old one", async () => {
@@ -197,11 +275,8 @@ test("a delivery becomes exercise entries, once", async () => {
   const now = Date.now();
   const iso = (ms) => new Date(ms).toISOString();
   const start = now - 3 * 3600 * 1000;
-  const delivery = {
-    timezone: "UTC",
-    exercise: [{ type: "EXERCISE_TYPE_RUNNING", start_time: iso(start), end_time: iso(start + 40 * 60000), duration_seconds: 2400, metadata: { id: "hc-1" } }],
-    active_calories: [{ calories: 180, start_time: iso(start), end_time: iso(start + 20 * 60000) }, { calories: 170, start_time: iso(start + 20 * 60000), end_time: iso(start + 40 * 60000) }],
-  };
+  // a workout that comes with its own calories, and nothing about the day as a whole
+  const delivery = { timezone: "UTC", exercise: [{ type: "EXERCISE_TYPE_RUNNING", start_time: iso(start), end_time: iso(start + 40 * 60000), duration_seconds: 2400, calories: 350, metadata: { id: "hc-1" } }] };
   const out = await quiet(() => watchIn(key, delivery));
   assert.deepEqual(out, { status: 200, body: { ok: true, workouts: 1, added: 1, updated: 0 } });
   assert.equal(DB.snapcal_exercise.length, 1);
@@ -212,7 +287,7 @@ test("a delivery becomes exercise entries, once", async () => {
   assert.equal(row.day, iso(start).slice(0, 10));
   assert.equal(row.data.activity, "run");
   assert.equal(row.data.minutes, 40);
-  assert.equal(row.data.caloriesBurned, 350, "the readings inside the workout's time");
+  assert.equal(row.data.caloriesBurned, 350, "the watch's own number for the workout");
   assert.equal(row.data.kcalEntered, true);
   assert.equal(row.data.source, "watch");
   assert.equal(row.data.timestamp, start);
@@ -235,7 +310,7 @@ test("a delivery becomes exercise entries, once", async () => {
   assert.notEqual(DB.snapcal_exercise[0].id, DB.snapcal_exercise[1].id);
 });
 
-test("a workout that arrives without calories gets them when the readings come later", async () => {
+test("a workout with no calories is estimated by the phone until the day's figure arrives, then it sits inside that", async () => {
   reset();
   const { key } = await watchOp("watchLink", "aelson");
   const now = Date.now();
@@ -246,6 +321,7 @@ test("a workout that arrives without calories gets them when the readings come l
   let row = DB.snapcal_exercise[0];
   assert.equal(row.data.caloriesBurned, 0, "no number from the watch: the phone will estimate it");
   assert.equal(row.data.kcalEntered, false);
+  assert.equal(row.data.watch.inDay, undefined);
   assert.equal(row.data.activity, "gym");
   assert.equal(row.data.name, "Traditional strength training");
 
@@ -255,18 +331,22 @@ test("a workout that arrives without calories gets them when the readings come l
   await quiet(() => watchIn(key, { exercise: [workout] }));
   assert.equal(DB.snapcal_exercise[0].data.caloriesBurned, 240);
 
-  // later the watch's calorie readings for that time arrive on their own
+  // later the watch's active calories for that day arrive: the day gets its line, the workout goes inside it
   const out = await quiet(() => watchIn(key, { active_calories: [{ calories: 300, start_time: iso(start), end_time: iso(start + 50 * 60000) }] }));
-  assert.deepEqual(out.body, { ok: true, workouts: 0, added: 0, updated: 1 });
-  row = DB.snapcal_exercise[0];
-  assert.equal(row.data.caloriesBurned, 300, "the watch's own number replaces the estimate");
-  assert.equal(row.data.kcalEntered, true);
-  assert.equal(row.data.watch.kcal, 300);
-  // and the workout sent once more with those readings on file changes nothing
-  const before = row.updated_at;
-  await quiet(() => watchIn(key, { exercise: [workout] }));
-  assert.equal(DB.snapcal_exercise[0].updated_at, before);
-  assert.equal(DB.snapcal_exercise.length, 1);
+  assert.equal(out.status, 200);
+  const day = DB.snapcal_exercise.find((r) => r.data.kind === "day");
+  assert.equal(day.data.caloriesBurned, 300);
+  row = DB.snapcal_exercise.find((r) => r.id === workoutId("aelson", start));
+  if (row.day === day.day) {
+    assert.equal(row.data.caloriesBurned, 0, "counted once: in the day's line");
+    assert.equal(row.data.kcalEntered, true);
+    assert.equal(row.data.watch.inDay, true);
+    assert.equal(row.data.minutes, 50, "its minutes stay");
+    // and the workout sent once more changes nothing
+    const before = JSON.stringify(DB.snapcal_exercise);
+    await quiet(() => watchIn(key, { exercise: [workout] }));
+    assert.equal(JSON.stringify(DB.snapcal_exercise), before);
+  }
 });
 
 test("the link is reached through the sync endpoint, with the key and nothing else", async () => {
@@ -317,6 +397,17 @@ test("the phone estimates a watch workout that came without calories, and sends 
   const kept = store.allExerciseEntries().find((e) => e.id === "wt-def");
   assert.equal(kept.caloriesBurned, 310);
   assert.equal(kept.updatedAt, stamp);
+  // one whose calories are inside the watch's figure for the day is not estimated: that would count it twice
+  store.applyRemoteExercise({ id: "wt-in", name: "", activity: "run", minutes: 35, intensity: "moderate", caloriesBurned: 0, kcalEntered: true, timestamp: stamp, source: "watch", watch: { fp: "y", inDay: true } }, stamp);
+  assert.equal(store.allExerciseEntries().find((e) => e.id === "wt-in").caloriesBurned, 0);
+  // the day's own line: the watch's figure as it came, counted in the day's burn, and not as a session
+  store.applyRemoteExercise({ id: "wd-day", kind: "day", name: "", activity: "other", minutes: 0, intensity: "moderate", caloriesBurned: 319, kcalEntered: true, steps: 8000, timestamp: stamp, source: "watch" }, stamp);
+  assert.equal(store.allExerciseEntries().find((e) => e.id === "wd-day").caloriesBurned, 319);
+  const energy = store.dayEnergy(new Date(stamp));
+  assert.ok(energy.burned >= 319, "the watch's active calories are in the day's burn");
+  const summary = store.daySummary(new Date(stamp));
+  assert.equal(summary.sessions, store.exerciseForDay(new Date(stamp)).filter((e) => e.kind !== "day").length, "a day's total is not a workout");
+  assert.equal(summary.burned, Math.round(store.exerciseForDay(new Date(stamp)).reduce((n, e) => n + (e.caloriesBurned || 0), 0)));
   // and exercise logged by hand on another phone is not touched either
   store.applyRemoteExercise({ id: "by-hand", name: "", activity: "walk", minutes: 20, intensity: "easy", caloriesBurned: 0, kcalEntered: false, timestamp: stamp }, stamp);
   assert.equal(store.allExerciseEntries().find((e) => e.id === "by-hand").caloriesBurned, 0);
@@ -327,4 +418,14 @@ test("the watch screen's link and status", async () => {
   assert.equal(watchUrl("AbC_-123", "https://boca0.example"), "https://boca0.example/api/sync?watch=AbC_-123");
   assert.equal(typeof watchStatus(null, "es"), "string");
   assert.notEqual(watchStatus({ lastSeen: "2026-12-24T19:05:00Z", summary: { added: 2 } }, "es"), watchStatus(null, "es"));
+});
+
+test("the group's page counts a watch day once, and not as a workout", async () => {
+  const { burnOf } = await import("../api/compare.js");
+  const body = { weightKg: 78, heightCm: 178, age: 30, sex: "male" };
+  assert.equal(burnOf({ kind: "day", activity: "other", minutes: 0, caloriesBurned: 319, kcalEntered: true }, body), 319);
+  assert.equal(burnOf({ activity: "run", minutes: 35, intensity: "moderate", caloriesBurned: 0, kcalEntered: true, watch: { inDay: true } }, body), 0, "a workout inside the day's figure is not estimated again");
+  const { readFile } = await import("node:fs/promises");
+  const src = await readFile(new URL("../api/compare.js", import.meta.url), "utf8");
+  assert.match(src, /if \(x\.data\?\.kind !== "day"\) d\.sessions \+= 1;/);
 });

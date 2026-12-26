@@ -15,12 +15,17 @@
 //   POST /api/sync { op: "watchLink" }    -> { ok, key, lastSeen, summary }      <- the app, signed in
 //   POST /api/sync { op: "watchReset" }   -> the same, with a new key (the old link stops working)
 //
-// Only workouts are kept, as entries in snapcal_exercise (the same rows the app writes), so they
-// reach the phone with the next sync and count like any exercise logged by hand. A day's total
-// "active calories" is NOT added: the calorie budget already allows for everyday movement, and
-// adding the watch's all-day figure on top would count it twice. What a workout burned is the
-// watch's own number when it gives one (or the active-calorie readings inside the workout's
-// time); with neither, the phone estimates it as it does for exercise logged by hand.
+// Two things are kept, both as entries in snapcal_exercise (the same rows the app writes), so
+// they reach the phone with the next sync and count like exercise logged by hand:
+//  - each workout (type and minutes);
+//  - for each day, one "day" entry with the watch's steps and active calories for that day.
+// The day's active calories are what the watch says the person burned by moving, workouts
+// included, so on a day that has that figure the watch's workouts carry no calories of their
+// own (they would be counted twice): they are marked `inDay` and show minutes only. The share of
+// the burn that is added to the calorie budget is the person's own setting, as for any exercise.
+// On a day with no figure from the watch, a workout's burn is the watch's own number when it
+// gives one (or the active-calorie readings taken during it); with neither, the phone estimates
+// it as it does for exercise logged by hand.
 
 import { createHash, randomBytes } from "node:crypto";
 import { select, insert, patch, restBase, restHeaders } from "./_rest.js";
@@ -30,6 +35,7 @@ const MAX_WORKOUTS = 40;          // per delivery
 const MAX_BUCKETS = 1500;         // calorie readings kept (two days at most)
 const KEEP_MS = 48 * 3600 * 1000; // how long a calorie reading is kept to price a workout that arrives later
 const OLDEST_MS = 8 * 24 * 3600 * 1000; // a workout older than this is not taken (a first sync sends a week at most)
+const MAX_DAY_READINGS = 60;      // a day's readings kept on its entry; past that they are folded into one
 
 const fail = (errorType, message) => ({ ok: false, errorType, message });
 
@@ -146,7 +152,74 @@ export function parseWatch(body, now = Date.now()) {
     if (!Number.isFinite(start) || !Number.isFinite(end) || !Number.isFinite(kcal) || kcal <= 0 || kcal > 6000 || end < start || end < now - KEEP_MS) continue;
     buckets.push([start, end, Math.round(kcal * 10) / 10]);
   }
-  return { workouts, buckets };
+  // the day's totals: steps and active calories, each reading filed under the day it began on
+  const days = {};
+  const file = (items, valueOf, max, kind) => {
+    for (const c of list(items).slice(0, 4000)) {
+      const rawStart = c?.start_time ?? c?.start;
+      const start = when(rawStart);
+      const end = when(c?.end_time ?? c?.end ?? rawStart);
+      const value = numberOf(valueOf(c));
+      if (!Number.isFinite(start) || !Number.isFinite(end) || !Number.isFinite(value) || value <= 0 || value > max || end < start) continue;
+      if (start < now - OLDEST_MS || start > now + 3600 * 1000 || end - start > 26 * 3600 * 1000) continue;
+      const day = localDay(rawStart, start, zone);
+      ((days[day] ??= { kcal: [], steps: [] })[kind]).push([start, end, Math.round(value * 10) / 10]);
+    }
+  };
+  file(body?.active_calories, (c) => c?.calories ?? c?.kcal, 10000, "kcal");
+  file(body?.steps, (c) => c?.count ?? c?.steps, 200000, "steps");
+  return { workouts, buckets, days };
+}
+
+/**
+ * A day's total from its readings, however the watch's app cuts the day up. Readings that
+ * follow one another are added. Readings that cover the same stretch are the same figure told
+ * again (Zepp keeps one for the day and makes it longer as the day goes on): the one that
+ * reaches later stands, and of two that end together, the larger.
+ */
+export function spanTotal(readings) {
+  const kept = [];
+  for (const r of [...readings].sort((a, b) => a[0] - b[0] || b[1] - a[1])) {
+    const i = kept.findIndex((k) => {
+      const shorter = Math.min(k[1] - k[0], r[1] - r[0]);
+      if (shorter <= 0) return k[0] === r[0] && k[1] === r[1];
+      return Math.min(k[1], r[1]) - Math.max(k[0], r[0]) > shorter * 0.5;
+    });
+    if (i === -1) kept.push(r);
+    else if (r[1] > kept[i][1] || (r[1] === kept[i][1] && r[2] > kept[i][2])) kept[i] = r;
+  }
+  const total = kept.reduce((sum, r) => sum + r[2], 0);
+  // a watch that reports by the minute: the day's readings are folded into one, so the entry stays small
+  const folded = kept.length > MAX_DAY_READINGS ? [[Math.min(...kept.map((r) => r[0])), Math.max(...kept.map((r) => r[1])), Math.round(total * 10) / 10]] : kept;
+  return { total, kept: folded };
+}
+
+/** The day entry's id: one per person per day. */
+export const dayId = (owner, day) => `wd-${createHash("sha256").update(`${owner}|${day}`).digest("hex").slice(0, 32)}`;
+
+/** The day's entry (the app's exercise shape, with no minutes): the watch's active calories and steps. */
+export function dayEntryFor(owner, day, readings, now = Date.now()) {
+  const kcal = spanTotal(readings.kcal ?? []);
+  const steps = spanTotal(readings.steps ?? []);
+  const all = [...kcal.kept, ...steps.kept];
+  if (all.length === 0) return null;
+  const burned = Math.round(kcal.total);
+  const count = Math.round(steps.total);
+  return {
+    id: dayId(owner, day),
+    kind: "day",
+    source: "watch",
+    name: "",
+    activity: "other",
+    minutes: 0,
+    intensity: "moderate",
+    caloriesBurned: burned,
+    kcalEntered: true, // the watch's own figure: never re-estimated
+    steps: count,
+    timestamp: Math.min(...all.map((r) => r[0])) + 60000, // inside that day, wherever the phone is
+    updatedAt: now,
+    watch: { fp: `${burned}|${count}`, kcal: kcal.kept, steps: steps.kept },
+  };
 }
 
 /**
@@ -225,7 +298,7 @@ export async function watchIn(key, body) {
   if (!link) return { status: 401, body: fail("unauthorized", "This link isn't valid any more.") };
   const owner = link.owner;
   const now = Date.now();
-  const { workouts, buckets } = parseWatch(body, now);
+  const { workouts, buckets, days } = parseWatch(body, now);
   const recent = mergeBuckets(link.recent, buckets, now);
 
   // what is already there: this delivery's workouts, and the last days' ones still waiting for their calories
@@ -244,6 +317,7 @@ export async function watchIn(key, body) {
     const entry = entryFor(owner, w, kcal, now);
     const old = have.get(entry.id);
     if (old?.watch?.fp === entry.watch.fp) continue; // sent before, nothing new about it
+    if (old?.watch?.inDay) { entry.caloriesBurned = 0; entry.kcalEntered = true; entry.watch.inDay = true; } // its calories are in the day's figure
     if (old) {
       // sent before and now different (its calories arrived, or it was corrected on the watch):
       // a number the phone already estimated stays unless the watch now has its own
@@ -255,17 +329,50 @@ export async function watchIn(key, body) {
   const taken = new Set(rows.map((r) => r.id));
   for (const r of lately) {
     const d = r.data;
-    if (taken.has(r.id) || d?.source !== "watch" || d.watch?.kcal || !(d.timestamp > 0) || !(d.minutes > 0)) continue;
+    if (taken.has(r.id) || d?.source !== "watch" || d.kind === "day" || d.watch?.inDay || d.watch?.kcal || !(d.timestamp > 0) || !(d.minutes > 0)) continue;
     const kcal = kcalInside(d.timestamp, d.timestamp + d.minutes * 60000, recent);
     if (!(kcal > 0)) continue;
     const parts = String(d.watch?.fp ?? "").split("|");
     const fp = parts.length >= 5 ? [parts[0], parts[1], parts[2], kcal, parts.slice(4).join("|")].join("|") : `${d.timestamp}|||${kcal}|`;
     rows.push({ owner, id: r.id, day: r.day, data: { ...d, caloriesBurned: kcal, kcalEntered: true, updatedAt: now, watch: { ...d.watch, fp, kcal } }, updated_at: stamp });
   }
+  // the days this delivery says something about: their entry, and their workouts
+  // (a workout's own day is looked at too: it may already have its figure from an earlier delivery)
+  const dayKeys = [...new Set([...Object.keys(days), ...workouts.map((w) => w.day)])].filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(0, 16);
+  let dayRows = 0;
+  if (dayKeys.length) {
+    const there = await select("snapcal_exercise", { select: "id,day,data", owner: `eq.${owner}`, day: `in.(${dayKeys.join(",")})`, limit: "500" });
+    const withFigure = new Set();
+    for (const day of dayKeys) {
+      const old = there.find((r) => r.id === dayId(owner, day))?.data;
+      const entry = dayEntryFor(owner, day, {
+        kcal: [...(old?.watch?.kcal ?? []), ...(days[day]?.kcal ?? [])],
+        steps: [...(old?.watch?.steps ?? []), ...(days[day]?.steps ?? [])],
+      }, now);
+      if (!entry) continue;
+      if (entry.caloriesBurned > 0) withFigure.add(day);
+      if (old?.watch?.fp === entry.watch.fp) continue; // nothing new about that day
+      rows.push({ owner, id: entry.id, day, data: entry, updated_at: stamp });
+      dayRows += 1;
+    }
+    // On a day with the watch's own figure, its workouts are inside that figure: they keep their
+    // minutes and carry no calories of their own.
+    const inDay = (d) => ({ ...d, caloriesBurned: 0, kcalEntered: true, updatedAt: now, watch: { ...d.watch, inDay: true } });
+    for (const r of rows) {
+      if (withFigure.has(r.day) && r.data.source === "watch" && r.data.kind !== "day") r.data = inDay(r.data);
+    }
+    const writing = new Set(rows.map((r) => r.id));
+    for (const r of there) {
+      const d = r.data;
+      if (writing.has(r.id) || !withFigure.has(r.day) || d?.source !== "watch" || d.kind === "day") continue;
+      if (d.watch?.inDay === true && !(d.caloriesBurned > 0)) continue; // already so
+      rows.push({ owner, id: r.id, day: r.day, data: inDay(d), updated_at: stamp });
+    }
+  }
   await upsertRows(rows);
-  const summary = { at: stamp, workouts: workouts.length, added, updated: rows.length - added, readings: buckets.length, types: [...new Set(workouts.map((w) => w.type))].slice(0, 6), keys: Object.keys(body ?? {}).slice(0, 20) };
+  const summary = { at: stamp, workouts: workouts.length, added, updated: rows.length - added, days: dayRows, readings: buckets.length, types: [...new Set(workouts.map((w) => w.type))].slice(0, 6), keys: Object.keys(body ?? {}).slice(0, 20) };
   await patch("snapcal_watch", { owner: `eq.${owner}` }, { last_seen: stamp, summary, recent });
-  console.log("[watch]", JSON.stringify({ who: owner, workouts: workouts.length, added, updated: rows.length - added, readings: buckets.length, keys: summary.keys }));
+  console.log("[watch]", JSON.stringify({ who: owner, workouts: workouts.length, added, updated: rows.length - added, days: dayRows, readings: buckets.length, keys: summary.keys }));
   return { status: 200, body: { ok: true, workouts: workouts.length, added, updated: rows.length - added } };
 }
 

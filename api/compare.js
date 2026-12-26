@@ -193,7 +193,7 @@ function partOfDay(timestamp) {
     if (!person) continue;
     const d = dayOf(person, x.day);
     d.burned += burnOf(x.data, person.body);
-    d.sessions += 1;
+    if (x.data?.kind !== "day") d.sessions += 1; // a watch's day total (api/_watch.js) is calories, not a workout
   }
   for (const w of water) {
     const person = byOwner[w.owner];
