@@ -15,6 +15,17 @@ const REDUCED_MIN_MS = 700;
 const MAX_MS = 4000;       // never trap anyone behind it
 const EXIT_MS = 700;       // matches .intro-leaving in index.html
 const SHOWN_MS = 1200;     // once the picture appears, let it be seen for at least this long
+// Opened again the same day: the mark on black for a moment, then the app. The moving picture
+// is for the first open of the day; nobody needs to sit through it the tenth time.
+const QUICK_MIN_MS = 250;  // long enough not to flicker
+const QUICK_EXIT_MS = 250; // matches .intro-quick in index.html
+const DAY_KEY = "snapcal.introDay";
+
+/** This phone's calendar day, e.g. "2026-12-26". */
+export function dayOf(date = new Date()) {
+  const two = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
+}
 
 /** Whether this start deserves the full intro (not after a silent auto-update reload). */
 export function shouldPlay(storage = globalThis.sessionStorage) {
@@ -25,18 +36,36 @@ export function shouldPlay(storage = globalThis.sessionStorage) {
   }
 }
 
+/**
+ * Which opening this start gets: "none" after a silent auto-update, "full" the first time the
+ * app is opened on a day (or when that can't be told), "quick" every time after that.
+ */
+export function introKind({ session = globalThis.sessionStorage, local = globalThis.localStorage, today = dayOf() } = {}) {
+  if (!shouldPlay(session)) return "none";
+  try {
+    return local?.getItem(DAY_KEY) === today ? "quick" : "full";
+  } catch {
+    return "full";
+  }
+}
+
 function start() {
   const intro = document.getElementById("intro");
   if (!intro) return;
-  if (!shouldPlay()) return intro.remove();
+  const kind = introKind();
+  if (kind === "none") return intro.remove();
+  const quick = kind === "quick";
+  if (!quick) { try { localStorage.setItem(DAY_KEY, dayOf()); } catch { /* private mode: it plays in full each time */ } }
 
   const reduced = matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-  intro.classList.add("intro-playing");
+  const minMs = quick ? QUICK_MIN_MS : reduced ? REDUCED_MIN_MS : MIN_MS;
+  intro.classList.add(quick ? "intro-quick" : "intro-playing");
 
   let mount = null;
   let shownAt = null; // when the moving picture appeared
   const began = performance.now();
-  import("/vendor/fluid-bg/core.js")
+  if (quick) shownAt = began - SHOWN_MS; // no moving picture to wait for
+  else import("/vendor/fluid-bg/core.js")
     .then(({ mountNative }) => {
       if (!intro.isConnected) return;
       mount = mountNative(intro.querySelector(".intro-fluid"), INTRO_HASH);
@@ -61,12 +90,12 @@ function start() {
     setTimeout(() => {
       try { mount?.destroy(); } catch { /* already gone */ }
       intro.remove();
-    }, EXIT_MS);
+    }, quick ? QUICK_EXIT_MS : EXIT_MS);
   };
   const maybeLeave = () => {
     const now = performance.now();
-    if (!appDrawn || now - began < (reduced ? REDUCED_MIN_MS : MIN_MS)) return;
-    if (!reduced && (shownAt === null || now - shownAt < SHOWN_MS)) return;
+    if (!appDrawn || now - began < minMs) return;
+    if (!reduced && !quick && (shownAt === null || now - shownAt < SHOWN_MS)) return;
     leave();
   };
 
@@ -76,7 +105,7 @@ function start() {
   if (appRoot) observer.observe(appRoot, { childList: true });
   else appDrawn = true;
 
-  setTimeout(maybeLeave, reduced ? REDUCED_MIN_MS : MIN_MS);
+  setTimeout(maybeLeave, minMs);
   setTimeout(leave, MAX_MS);
   intro.addEventListener("click", () => { if (appDrawn) leave(); }); // impatient tap skips it
 }

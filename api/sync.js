@@ -8,7 +8,7 @@
 //           If SUPABASE_URL / a key (SUPABASE_SERVICE_ROLE_KEY preferred, SUPABASE_ANON_KEY fallback) are unset -> { errorType: "unconfigured" }
 //           (client treats this as "sync off" and goes silent — see js/sync.js).
 //
-//           POST ?watch=<key> { exercise | workouts, ... }   a watch's app delivering workouts (api/_watch.js)
+//           POST ?watch=<key>[&tz=<zone>] { exercise | workouts | kcal, steps }   a watch's data from the phone (api/_watch.js)
 //           POST { op: "watchLink" | "watchReset" }          the signed-in person's own watch link
 //
 // Tables (supabase/0001_snapcal_schema.sql): snapcal_food_entries, snapcal_water, snapcal_profile.
@@ -19,7 +19,7 @@
 // has already determined are newer than what it last pulled).
 
 import { requireUser } from "./_auth.js";
-import { watchKeyOf, watchIn, watchOp } from "./_watch.js";
+import { watchKeyOf, watchZoneOf, watchIn, watchOp } from "./_watch.js";
 
 const ID_RE = /^[0-9a-zA-Z-]{1,64}$/;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -184,7 +184,7 @@ export default async function handler(req, res) {
     if (!supabaseConfigured()) { res.status(503).json({ ok: false, message: "Not set up." }); return; }
     const delivery = parseRequestBody(req);
     try {
-      const out = await watchIn(watchKey, delivery);
+      const out = await watchIn(watchKey, delivery, { zone: watchZoneOf(req) });
       res.status(out.status).json(out.body);
     } catch (err) {
       // not a 2xx: the phone's app keeps the delivery and sends it again

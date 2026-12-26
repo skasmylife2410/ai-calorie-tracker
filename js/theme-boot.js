@@ -2,6 +2,14 @@
 // anything paints, so a Mono Dark phone never flashes the light theme. Same rules as
 // resolveTheme() in js/theme.js; js/app.js re-applies the full version once the app boots.
 (function () {
+  // The opening (js/intro.js, same rule): opened again the same day, the mark is there from the
+  // very first paint instead of appearing a moment later.
+  try {
+    var d = new Date();
+    var two = function (n) { return (n < 10 ? "0" : "") + n; };
+    var today = d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate());
+    if (sessionStorage.getItem("snapcal.justUpdated") !== "1" && localStorage.getItem("snapcal.introDay") === today) document.documentElement.classList.add("intro-again");
+  } catch (e) { /* private mode: the full opening plays */ }
   var p = {};
   try { p = JSON.parse(localStorage.getItem("snapcal.userProfile") || "{}") || {}; } catch (e) { /* private mode */ }
   var t = ["mono-light", "mono-dark", "mono-auto", "classic"].indexOf(p.theme) >= 0 ? p.theme : "mono-light";

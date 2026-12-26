@@ -102,6 +102,10 @@
       opacity: 0; transform: translateY(14px) scale(.86); }
     #intro.intro-playing .intro-flame { animation: intro-flame 1s cubic-bezier(.2,.8,.2,1) .2s forwards; }
     #intro.intro-leaving { opacity: 0; transform: scale(1.03); filter: blur(6px); pointer-events: none; }
+    /* opened again the same day: the mark, already there, and a short fade into the app */
+    #intro.intro-quick { transition-duration: .25s; }
+    #intro.intro-quick .intro-flame, .intro-again #intro .intro-flame { opacity: 1; transform: none; }
+    #intro.intro-quick.intro-leaving { transform: none; filter: none; }
     @keyframes intro-flame { to { opacity: 1; transform: none; } }
     @media (prefers-reduced-motion: reduce) {
       #intro .intro-flame { opacity: 1; transform: none; }

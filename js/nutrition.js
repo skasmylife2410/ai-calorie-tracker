@@ -554,9 +554,9 @@ export const MAX_FREEZES = 2;
 
 /** "2026-10-07" + n days, as a day key (calendar arithmetic, no time zones involved). */
 export function addDayKey(key, n) {
-  const d = new Date(`${key}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
+  const d = new Date(Date.UTC(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, Number(key.slice(8, 10)) + n, 12));
+  const two = (x) => (x < 10 ? `0${x}` : String(x));
+  return `${d.getUTCFullYear()}-${two(d.getUTCMonth() + 1)}-${two(d.getUTCDate())}`;
 }
 
 /**

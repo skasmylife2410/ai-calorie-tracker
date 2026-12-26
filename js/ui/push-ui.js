@@ -98,8 +98,15 @@ export async function renderPushSettings(host) {
 export function usedBefore(storage = globalThis.localStorage, since = Date.parse("2026-12-22T00:00:00Z")) {
   try {
     if (storage.getItem(SEEN_KEY)) return true;
-    const meals = JSON.parse(storage.getItem("snapcal.foodEntries") || "[]");
-    return meals.some((m) => Number(m?.timestamp) < since);
+    // meals are kept a month to a key, the months listed here (js/store.js); a phone that hasn't
+    // moved over yet still has them all under the old key
+    const older = (key) => JSON.parse(storage.getItem(key) || "[]").some((m) => Number(m?.timestamp) < since);
+    const sinceMonth = new Date(since).toISOString().slice(0, 7);
+    const months = JSON.parse(storage.getItem("snapcal.mealMonths") || "[]");
+    if (months.some((m) => m < sinceMonth && m !== "0000-00")) return true;
+    // the month of the update itself (and the one after, for a phone west of UTC): look at the meals
+    if (months.filter((m) => m >= sinceMonth).slice(0, 2).some((m) => older(`snapcal.meals.${m}`))) return true;
+    return older("snapcal.foodEntries");
   } catch {
     return false;
   }

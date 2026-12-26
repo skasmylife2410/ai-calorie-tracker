@@ -3,10 +3,12 @@
 //
 // Boca0 can't read a watch: watches keep their data on the phone (Apple Health on an iPhone,
 // Health Connect on Android, where Zepp and the others write), and only an app installed on the
-// phone may read that. So the person installs a small app that can (Health Webhook on iPhone,
-// HC Webhook on Android) and pastes their link into it; from then on new workouts arrive by
-// themselves and show up like exercise logged by hand. This sheet gives the link, the steps for
-// their phone, and says when something last arrived.
+// phone may read that. On Android the person installs a small app that can (HC Webhook) and
+// pastes their link into it. On an iPhone nothing needs installing: a Shortcut (Apple's own
+// Atajos app, free) reads the day's active calories and steps from Health and sends the two
+// numbers to the link each time an everyday app is opened. From then on the watch's figures
+// arrive by themselves and count like exercise logged by hand. This sheet gives the link, the
+// steps for their phone, and says when something last arrived.
 
 import { t, currentLanguage } from "../i18n.js";
 import { apiFetch } from "../net.js";
@@ -15,20 +17,29 @@ import { openSheet, navBar, wireNavBar } from "./sheet.js";
 import { openActionSheet } from "./action-sheet.js";
 import * as sync from "../sync.js";
 
-// The apps that send a phone's health data to a link (same maker; they are not Boca0's). On
-// Google Play the Android one costs money; its maker also gives it away, as an APK, on the
-// project's own page, so that free download comes first.
-const STORES = {
-  android: "https://github.com/mcnaveen/health-connect-webhook/releases/latest",
-  ios: "https://apps.apple.com/app/health-webhook/id6763619597",
-};
+// The Android app that sends a phone's health data to a link (not Boca0's). On Google Play it
+// costs money; its maker also gives it away, as an APK, on the project's own page, so that free
+// download comes first. The iPhone needs no app: its steps build a Shortcut.
+const STORES = { android: "https://github.com/mcnaveen/health-connect-webhook/releases/latest" };
 const PAID_ANDROID = "https://play.google.com/store/apps/details?id=com.hcwebhook.app";
-const STEPS = { android: 4, ios: 4 };
+const STEPS = { android: 4, ios: 6 };
+
+/** This phone's time zone ("America/Chicago"), or "" when the browser doesn't say. */
+export function phoneZone() {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return typeof zone === "string" && /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+){0,2}$/.test(zone) ? zone : "";
+  } catch { return ""; }
+}
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-/** The link to paste into the phone's app. */
-export const watchUrl = (key, origin = globalThis.location?.origin ?? "") => `${origin}/api/sync?watch=${encodeURIComponent(key)}`;
+/**
+ * The link to paste into the phone's app or Shortcut. It carries the phone's time zone, so two
+ * plain numbers sent from an iPhone are filed under the right day (api/_watch.js).
+ */
+export const watchUrl = (key, origin = globalThis.location?.origin ?? "", zone = phoneZone()) =>
+  `${origin}/api/sync?watch=${encodeURIComponent(key)}${zone ? `&tz=${zone}` : ""}`;
 
 /** Which phone's steps to show first: this one's; iPhone when we can't tell. */
 export const defaultWatchFor = () => (platform() === "android" ? "android" : "ios");
@@ -122,9 +133,10 @@ export function openWatchSheet() {
             <ol class="onb-install-steps">
               ${Array.from({ length: STEPS[forPhone] }, (_, i) => `<li><span class="onb-install-n">${i + 1}</span><span class="onb-install-text">${t(`watch.${forPhone}${i + 1}`)}</span></li>`).join("")}
             </ol>
-            <a class="wl-store" href="${STORES[forPhone]}" target="_blank" rel="noopener">${t(forPhone === "ios" ? "watch.getIos" : "watch.getAndroid")}</a>
-            ${forPhone === "android" ? `<a class="wl-store is-second" href="${PAID_ANDROID}" target="_blank" rel="noopener">${t("watch.getAndroidPaid")}</a>` : ""}
-            <p class="onb-note">${t("watch.notOurs")}</p>
+            ${forPhone === "android" ? `
+            <a class="wl-store" href="${STORES.android}" target="_blank" rel="noopener">${t("watch.getAndroid")}</a>
+            <a class="wl-store is-second" href="${PAID_ANDROID}" target="_blank" rel="noopener">${t("watch.getAndroidPaid")}</a>` : ""}
+            <p class="onb-note">${t(forPhone === "ios" ? "watch.iosNote" : "watch.notOurs")}</p>
 
             <div class="wl-label">${t("watch.statusLabel")}</div>
             <p class="wl-status" id="wl-status" role="status">${link ? esc(watchStatus(link)) : "…"}</p>

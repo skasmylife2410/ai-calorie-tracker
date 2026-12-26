@@ -234,8 +234,13 @@ async function boot() {
   // after this phone has the account's exercise from the server.
   whenFirstSynced(8000).then(() => {
     try { store.refreshExerciseEstimates(); } catch { /* never block the app */ }
+    // a phone still holding every meal under one key is moved to the new parts (js/store.js) a
+    // few seconds in, while nothing else is going on, rather than in the middle of logging a meal
+    setTimeout(() => { try { store.migrateMealStorage(); } catch { /* storage full or private mode: the old key keeps working */ } }, 4000);
     try { store.syncLearnedTdeeFlag(); } catch { /* never block the app */ }
   });
+  // going to the background: every month of meals is checked against what is stored (js/store.js)
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") store.flushMealStorage(); });
 
   // meals saved while the AI was under repair: analysed once it's back, on opening the app,
   // coming back to it, and every ten minutes while it's open

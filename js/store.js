@@ -44,7 +44,7 @@ function watchStorage(storage) {
     const original = storage[name];
     if (typeof original !== "function" || original.snapcalWatched) continue;
     const watched = function (...args) {
-      if (name === "clear") parsed.clear(); else parsed.delete(String(args[0]));
+      if (name === "clear") parsed.clear(); else forget(String(args[0]));
       return original.apply(this, args);
     };
     watched.snapcalWatched = true;
@@ -52,7 +52,12 @@ function watchStorage(storage) {
   }
 }
 if (typeof globalThis.addEventListener === "function") {
-  globalThis.addEventListener("storage", (e) => { if (e.key === null) parsed.clear(); else parsed.delete(e.key); });
+  globalThis.addEventListener("storage", (e) => { if (e.key === null) parsed.clear(); else forget(e.key); });
+}
+/** A key was written outside readJSON/writeJSON: its parsed copy is stale (and the meals', when it is one of their parts). */
+function forget(key) {
+  parsed.delete(key);
+  if (key === MONTHS_KEY || key.startsWith(MONTH_PREFIX) || key.startsWith(PHOTO_PREFIX)) parsed.delete(STORAGE_KEYS.foodEntries);
 }
 
 function readJSON(key, fallback) {
@@ -132,8 +137,184 @@ function notify() {
  * @property {number} updatedAt - ms since epoch, bumped on create/update; used for sync LWW merge
  */
 
+// Where the meals are kept. One key used to hold every meal with its photo: megabytes, written
+// again in full on every change, so each save paused the app, longer as the months went by. Now:
+//   snapcal.meals.YYYY-MM    one month's meals, without their photos
+//   snapcal.mealMonths       which months there are
+//   snapcal.photo.<meal id>  one meal's photo
+// A save writes only the parts that changed: nearly always just this month, and a photo only
+// when it is new. A meal never moves from one key to another (its month doesn't change), so
+// nothing ever has to be stored twice to be safe. In memory nothing changes: one list of meals,
+// each with its photoDataUrl.
+// The old single key (snapcal.foodEntries) is still read: a phone that holds it is moved over
+// at its next save (migrateMealStorage does it at a quiet moment), and so is anything an older
+// copy of the app, still open in another tab, writes there.
+const MONTH_PREFIX = "snapcal.meals.";
+const PHOTO_PREFIX = "snapcal.photo.";
+const MONTHS_KEY = "snapcal.mealMonths";
+const UNDATED = "0000-00";     // meals with no usable time (never written by the app, kept all the same)
+const written = new Map();     // key -> fingerprint of what is stored under it
+const photoStored = new Map(); // meal id -> the photo stored under its key
+// For each month, the meals as they were when the month was last written. A meal that changes is
+// replaced by a new object (every change here does that), so a month whose meals are all the
+// very same objects, in the same order, has nothing new to write, and isn't even turned into
+// text. Photos coming and going are counted too (dropping a photo changes the meal in place).
+// flushMealStorage looks at every month the long way, as a safety net.
+const monthAsWritten = new Map(); // month -> { refs, photos, trimmed }
+let oldKeyHolds = false;       // the old single key still holds meals
+let foodVersion = 0;           // goes up whenever the meals may have changed (the day lookups below are kept per version)
+
+/** Length and a 32-bit hash: enough to tell whether a part needs writing again. */
+function fingerprint(text) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return `${text.length}:${h >>> 0}`;
+}
+/** "2026-12" for a meal's month on this phone; UNDATED when it has no usable time. */
+function monthKey(timestamp) {
+  const d = new Date(timestamp);
+  const y = d.getFullYear();
+  return Number.isFinite(y) && y > 0 ? `${String(y).padStart(4, "0")}-${String(d.getMonth() + 1).padStart(2, "0")}` : UNDATED;
+}
+function storedMonths(storage) {
+  try {
+    const list = JSON.parse(storage.getItem(MONTHS_KEY) || "[]");
+    return Array.isArray(list) ? list.filter((m) => typeof m === "string" && /^\d{4}-\d{2}$/.test(m)) : [];
+  } catch { return []; }
+}
+/** A meal as it is stored: its photo lives under its own key, so here it is only marked. */
+const withoutPhoto = (e) => (e && typeof e.id === "string" && typeof e.photoDataUrl === "string" && e.photoDataUrl ? { ...e, photoDataUrl: null, photoRef: 1 } : e);
+const hasPhoto = (e) => Boolean(e) && typeof e.id === "string" && typeof e.photoDataUrl === "string" && e.photoDataUrl.length > 0;
+
 function allFoodEntriesRaw() {
-  return readJSON(STORAGE_KEYS.foodEntries, []);
+  const storage = ls(); // (first: a storage that was swapped for another forgets what was parsed)
+  if (parsed.has(STORAGE_KEYS.foodEntries)) return parsed.get(STORAGE_KEYS.foodEntries) ?? [];
+  written.clear();
+  photoStored.clear();
+  monthAsWritten.clear();
+  oldKeyHolds = false;
+  foodVersion += 1;
+  const byId = new Map();
+  const loose = []; // entries without an id (never written by the app; kept as they are)
+  const read = (key) => {
+    const raw = storage.getItem(key);
+    if (raw == null) return 0;
+    let list = null;
+    try { list = JSON.parse(raw); } catch { list = null; }
+    if (!Array.isArray(list)) return 0;
+    written.set(key, fingerprint(raw));
+    for (const e of list) {
+      if (!e || typeof e !== "object") continue;
+      if (typeof e.id !== "string") { loose.push(e); continue; }
+      // the same meal under two keys (a move from the old key was cut short, or an older copy of
+      // the app wrote it again): the newer one stands
+      const twin = byId.get(e.id);
+      if (!twin || (e.updatedAt ?? 0) > (twin.updatedAt ?? 0)) byId.set(e.id, e);
+    }
+    return list.length;
+  };
+  for (const m of storedMonths(storage)) read(MONTH_PREFIX + m);
+  oldKeyHolds = read(STORAGE_KEYS.foodEntries) > 0;
+  const all = [...byId.values(), ...loose];
+  for (const e of all) {
+    if (!e.photoRef) continue;
+    delete e.photoRef;
+    const photo = typeof e.id === "string" ? storage.getItem(PHOTO_PREFIX + e.id) : null;
+    if (typeof photo === "string" && photo) { e.photoDataUrl = photo; photoStored.set(e.id, photo); }
+    else { e.photoDataUrl = null; e.photoTrimmed = true; } // its photo didn't make it to storage: the server keeps its own
+  }
+  parsed.set(STORAGE_KEYS.foodEntries, all);
+  return all;
+}
+
+/** Writes the meals: only the parts that changed. Throws what the storage throws (full: see saveFoodEntries). */
+function persistFoodEntries(entries, { everyMonth = false } = {}) {
+  const storage = ls();
+  const put = (key, text) => {
+    const fp = fingerprint(text);
+    if (written.get(key) === fp) return;
+    storage.setItem(key, text);
+    written.set(key, fp);
+  };
+  // photos that are gone go first: that is the room a full phone needs for everything below
+  const live = new Set();
+  for (const e of entries) if (hasPhoto(e)) live.add(e.id);
+  for (const id of [...photoStored.keys()]) if (!live.has(id)) { storage.removeItem(PHOTO_PREFIX + id); photoStored.delete(id); }
+  const putPhotos = () => {
+    for (const e of entries) {
+      if (!hasPhoto(e) || photoStored.get(e.id) === e.photoDataUrl) continue;
+      storage.setItem(PHOTO_PREFIX + e.id, e.photoDataUrl);
+      photoStored.set(e.id, e.photoDataUrl);
+    }
+  };
+  const putMonths = () => {
+    const parts = new Map();
+    for (const e of entries) {
+      const m = monthKey(e?.timestamp);
+      if (!parts.has(m)) parts.set(m, []);
+      parts.get(m).push(e);
+    }
+    const months = [...parts.keys()].sort();
+    const before = storedMonths(storage);
+    // a month is listed before it is written, so a save cut short never leaves one that isn't read
+    const listed = [...new Set([...before, ...months])].sort();
+    if (listed.length !== before.length) storage.setItem(MONTHS_KEY, JSON.stringify(listed));
+    for (const m of months) {
+      const list = parts.get(m);
+      let photos = 0, trimmed = 0;
+      for (const e of list) { if (hasPhoto(e)) photos += 1; if (e?.photoTrimmed === true) trimmed += 1; }
+      const was = monthAsWritten.get(m);
+      if (!everyMonth && was && was.photos === photos && was.trimmed === trimmed && was.refs.length === list.length && list.every((e, i) => e === was.refs[i])) continue;
+      put(MONTH_PREFIX + m, JSON.stringify(list.map(withoutPhoto)));
+      monthAsWritten.set(m, { refs: list, photos, trimmed });
+    }
+    const emptied = listed.filter((m) => !parts.has(m));
+    for (const m of emptied) { storage.removeItem(MONTH_PREFIX + m); written.delete(MONTH_PREFIX + m); monthAsWritten.delete(m); }
+    if (emptied.length) storage.setItem(MONTHS_KEY, JSON.stringify(months));
+  };
+  if (oldKeyHolds) {
+    // Moving over from the old single key, which fills the storage (its photos are inside it):
+    // there is no room to write anything beside it. So, in this order, each step leaving every
+    // meal readable: the old key is rewritten with every meal and no photos (one write replaces
+    // the other, and frees the photos' room); the months are written; the old key goes; and
+    // last, with the room it left, the photos go under their own keys.
+    put(STORAGE_KEYS.foodEntries, JSON.stringify(entries.map(withoutPhoto)));
+    putMonths();
+    storage.removeItem(STORAGE_KEYS.foodEntries);
+    written.delete(STORAGE_KEYS.foodEntries);
+    oldKeyHolds = false;
+    putPhotos();
+  } else {
+    // a new photo is stored before the meal that points at it, so a save cut short between the
+    // two leaves a photo nobody points at (harmless), never a meal whose photo isn't there
+    putPhotos();
+    putMonths();
+  }
+  parsed.set(STORAGE_KEYS.foodEntries, entries);
+}
+
+/**
+ * Moves a phone that still holds the old single key over to the new parts, at a quiet moment
+ * (app.js calls it a few seconds after opening) instead of in the middle of logging a meal.
+ * True when it did.
+ */
+export function migrateMealStorage() {
+  const entries = allFoodEntriesRaw();
+  if (!oldKeyHolds) return false;
+  saveFoodEntries(entries);
+  return true;
+}
+
+/**
+ * Looks at every month the long way and writes any that differs from what is stored. Saves skip
+ * months whose meals are the same objects as before; this catches a meal changed in place by
+ * mistake, at the latest when the app goes to the background (app.js). Never throws.
+ */
+export function flushMealStorage() {
+  try {
+    if (!parsed.has(STORAGE_KEYS.foodEntries)) return; // nothing was read, so nothing can have changed
+    persistFoodEntries(allFoodEntriesRaw(), { everyMonth: true });
+  } catch { /* storage full or gone: the next ordinary save deals with it */ }
 }
 
 // The app's storage on a phone is about 5 MB, and Safari counts every character twice: a few
@@ -144,12 +325,16 @@ function allFoodEntriesRaw() {
 const KEEP_PHOTOS = 8;
 
 function saveFoodEntries(entries) {
+  foodVersion += 1;
   for (;;) {
     try {
-      writeJSON(STORAGE_KEYS.foodEntries, entries);
+      persistFoodEntries(entries);
       break;
     } catch (err) {
-      if (!trimOldPhotos(entries)) throw err;
+      if (!trimOldPhotos(entries)) {
+        parsed.delete(STORAGE_KEYS.foodEntries); // not saved (storage full): the next read goes back to what is
+        throw err;
+      }
     }
   }
   notify();
@@ -686,11 +871,26 @@ export function healZeroEntries() {
   return fixed;
 }
 
+// Lookups by day, worked out once per change to the meals instead of on every call: drawing
+// Home asks for a day's meals, the days with a meal and the streak dozens of times, and each
+// used to go through every meal ever logged.
+let dayLookup = { version: -1, list: null, byDay: null, days: null, keys: null, streaks: new Map() };
+function lookups() {
+  const list = allFoodEntriesRaw();
+  if (dayLookup.version === foodVersion && dayLookup.list === list) return dayLookup;
+  const byDay = new Map();
+  for (const e of list) {
+    const day = startOfDay(e.timestamp);
+    const of = byDay.get(day);
+    if (of) of.push(e); else byDay.set(day, [e]);
+  }
+  dayLookup = { version: foodVersion, list, byDay, days: null, keys: null, streaks: new Map() };
+  return dayLookup;
+}
+
 /** Entries whose calendar day (device-local) matches `date`. No midnight cron — recomputed live. */
 export function entriesForDay(date = new Date()) {
-  const start = startOfDay(date);
-  const end = addDays(start, 1);
-  return allFoodEntriesRaw().filter((e) => e.timestamp >= start && e.timestamp < end);
+  return (lookups().byDay.get(startOfDay(date)) ?? []).slice(); // a copy: callers sort and filter it
 }
 
 /** Sum of calories/macros for a given day. */
@@ -733,17 +933,26 @@ export function microsComplete(entry) {
 
 /** Set of start-of-day timestamps that have at least one logged entry (streak + week-strip dots). */
 export function loggedDaySet() {
-  return new Set(allFoodEntriesRaw().map((e) => startOfDay(e.timestamp)));
+  const l = lookups();
+  if (!l.days) l.days = new Set(l.byDay.keys());
+  return new Set(l.days);
 }
 
 /** Day keys ("YYYY-MM-DD") with at least one finished meal. */
 export function loggedDayKeys() {
-  return new Set(allFoodEntriesRaw().filter((e) => e.isPending !== true).map((e) => localDateString(e.timestamp)));
+  const l = lookups();
+  if (!l.keys) l.keys = new Set(l.list.filter((e) => e.isPending !== true).map((e) => localDateString(e.timestamp)));
+  return new Set(l.keys);
 }
 
 /** Current streak in days, as of `today`: days in a row with a meal, freezes included. */
 export function streak(today = new Date()) {
-  return streakFromDays(loggedDayKeys(), getProfile().streak?.frozenDays ?? [], localDateString(today.getTime?.() ?? today));
+  const l = lookups();
+  const frozen = getProfile().streak?.frozenDays ?? [];
+  const todayKey = localDateString(today.getTime?.() ?? today);
+  const key = `${todayKey}|${frozen.join(",")}`;
+  if (!l.streaks.has(key)) l.streaks.set(key, streakFromDays(loggedDayKeys(), frozen, todayKey));
+  return l.streaks.get(key);
 }
 
 /**

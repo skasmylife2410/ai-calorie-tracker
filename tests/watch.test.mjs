@@ -51,7 +51,7 @@ globalThis.fetch = async (url, opts = {}) => {
   throw new Error(`mock: ${method}`);
 };
 
-const { spanTotal, dayId, dayEntryFor, typeName, activityOf, prettyType, numberOf, minutesOf, localDay, parseWatch, kcalInside, mergeBuckets, workoutId, watchIn, watchOp, watchKeyOf } = await import("../api/_watch.js");
+const { spanTotal, dayId, dayEntryFor, typeName, activityOf, prettyType, numberOf, minutesOf, localDay, parseWatch, kcalInside, mergeBuckets, workoutId, watchIn, watchOp, watchKeyOf, watchZoneOf, totalOf, zoneName, zoneOffsetMs, shapeOf } = await import("../api/_watch.js");
 const { default: syncHandler } = await import("../api/sync.js");
 const mockRes = () => ({ code: 200, body: null, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } });
 
@@ -137,7 +137,7 @@ test("a delivery is read whichever app sent it, and junk is left out", () => {
   assert.equal(simple.workouts[0].kcal, 310);
   assert.equal(simple.workouts[0].end - simple.workouts[0].start, 55 * 60000, "no end given: start plus the minutes");
   assert.deepEqual(parseWatch(null, NOW), { workouts: [], buckets: [], days: {} });
-  assert.deepEqual(parseWatch({ exercise: "x", active_calories: 5, steps: "many" }, NOW), { workouts: [], buckets: [], days: {} });
+  assert.deepEqual(parseWatch({ exercise: "x", active_calories: "lots", steps: "many" }, NOW), { workouts: [], buckets: [], days: {} });
 });
 
 test("what a workout burned is the active-calorie readings taken during it, never a share of a longer one", () => {
@@ -414,8 +414,25 @@ test("the phone estimates a watch workout that came without calories, and sends 
 });
 
 test("the watch screen's link and status", async () => {
-  const { watchUrl, watchStatus } = await import("../js/ui/watch-link.js");
-  assert.equal(watchUrl("AbC_-123", "https://boca0.example"), "https://boca0.example/api/sync?watch=AbC_-123");
+  const { watchUrl, watchStatus, phoneZone } = await import("../js/ui/watch-link.js");
+  assert.equal(watchUrl("AbC_-123", "https://boca0.example", ""), "https://boca0.example/api/sync?watch=AbC_-123");
+  // the link carries the phone's time zone, and the server reads it back as the same zone
+  const link = watchUrl("AbC_-123", "https://boca0.example", "America/Argentina/Buenos_Aires");
+  assert.equal(link, "https://boca0.example/api/sync?watch=AbC_-123&tz=America/Argentina/Buenos_Aires");
+  assert.equal(watchZoneOf({ url: link.replace("https://boca0.example", ""), headers: {} }), "America/Argentina/Buenos_Aires");
+  assert.equal(watchKeyOf({ url: link.replace("https://boca0.example", ""), headers: {} }), "AbC_-123");
+  assert.equal(watchUrl("k", "https://x", phoneZone()), `https://x/api/sync?watch=k${phoneZone() ? `&tz=${phoneZone()}` : ""}`);
+  assert.equal(zoneName(phoneZone()), phoneZone(), "this machine's own zone passes the server's check");
+  // the iPhone steps build a Shortcut: every step has its words in both languages
+  const { readFile } = await import("node:fs/promises");
+  for (const lang of ["es", "en"]) {
+    const words = JSON.parse(await readFile(new URL(`../i18n/${lang}.json`, import.meta.url), "utf8")).watch;
+    for (let i = 1; i <= 6; i++) assert.ok(words[`ios${i}`]?.length > 20, `${lang} ios${i}`);
+    assert.match(words.ios4, /<b>kcal<\/b>/, "the field's name is the one the server reads");
+    assert.match(words.ios5, /<b>steps<\/b>/);
+    assert.ok(words.iosNote?.length > 20);
+    assert.equal(words.getIos, undefined, "no paid iPhone app is pointed to");
+  }
   assert.equal(typeof watchStatus(null, "es"), "string");
   assert.notEqual(watchStatus({ lastSeen: "2026-12-24T19:05:00Z", summary: { added: 2 } }, "es"), watchStatus(null, "es"));
 });
@@ -428,4 +445,135 @@ test("the group's page counts a watch day once, and not as a workout", async () 
   const { readFile } = await import("node:fs/promises");
   const src = await readFile(new URL("../api/compare.js", import.meta.url), "utf8");
   assert.match(src, /if \(x\.data\?\.kind !== "day"\) d\.sessions \+= 1;/);
+});
+
+// ---- an iPhone Shortcut: the day's totals so far, as two plain numbers --------------------
+
+test("a day's total sent as one value is read however the phone writes numbers", () => {
+  assert.equal(totalOf(8123, "steps"), 8123);
+  assert.equal(totalOf("8123", "steps"), 8123);
+  assert.equal(totalOf("8123.0", "steps"), 8123);
+  assert.equal(totalOf("8,123", "steps"), 8123, "an English phone's thousands");
+  assert.equal(totalOf("8.123", "steps"), 8123, "a Spanish phone's thousands");
+  assert.equal(totalOf("12 345 pasos", "steps"), 12345);
+  assert.equal(totalOf("1.234.567", "steps"), 1234567);
+  assert.equal(totalOf(412.337, "kcal"), 412.337);
+  assert.equal(totalOf("412.337", "kcal"), 412.337, "three decimals, not four hundred thousand");
+  assert.equal(totalOf("412,3 kcal", "kcal"), 412.3);
+  assert.equal(totalOf("1.234", "kcal"), 1234, "a very active day on a Spanish phone");
+  assert.equal(totalOf("1,234.5", "kcal"), 1234.5);
+  assert.equal(totalOf("1.234,5", "kcal"), 1234.5);
+  for (const junk of ["", "many", null, undefined, {}, [412], true]) assert.ok(Number.isNaN(totalOf(junk, "kcal")), `no number in ${JSON.stringify(junk)}`);
+});
+
+test("the link's time zone says which day it is where the person is", () => {
+  assert.equal(zoneName("America/Chicago"), "America/Chicago");
+  assert.equal(zoneName("America/Argentina/Buenos_Aires"), "America/Argentina/Buenos_Aires");
+  assert.equal(zoneName("Etc/GMT 5"), "Etc/GMT+5", "a + in a link arrives as a space");
+  for (const bad of ["", "Mars/Olympus", "America/Chicago; drop", "../etc", "x".repeat(60), null]) assert.equal(zoneName(bad), "", `not a zone: ${bad}`);
+  assert.equal(watchZoneOf({ url: "/api/sync?watch=k&tz=America/Bogota", headers: {} }), "America/Bogota");
+  assert.equal(watchZoneOf({ url: "/api/sync?watch=k&tz=America%2FBogota", headers: {} }), "America/Bogota");
+  assert.equal(watchZoneOf({ url: "/api/sync?watch=k", query: { tz: "Europe/Madrid" }, headers: {} }), "Europe/Madrid");
+  assert.equal(watchZoneOf({ url: "/api/sync?watch=k", headers: {} }), "");
+  assert.equal(zoneOffsetMs("America/Bogota", NOW), -5 * 3600 * 1000);
+  assert.equal(zoneOffsetMs("Asia/Kolkata", NOW), 5.5 * 3600 * 1000);
+  assert.equal(zoneOffsetMs("", NOW), 0);
+  assert.equal(zoneOffsetMs("Nowhere/Land", NOW), 0);
+});
+
+test("an iPhone Shortcut's two numbers become the day's readings, from the start of her day until now", () => {
+  // 20:00 UTC on the 24th is 15:00 in Bogotá
+  const day0 = Date.parse("2026-12-24T05:00:00Z"); // midnight there
+  const a = parseWatch({ kcal: 412.337, steps: 8123 }, NOW, { zone: "America/Bogota" });
+  assert.deepEqual(a, { workouts: [], buckets: [], days: { "2026-12-24": { kcal: [[day0, NOW, 412.3]], steps: [[day0, NOW, 8123]] } } });
+  // late in the evening there it is already tomorrow in UTC: still her own day
+  const late = Date.parse("2026-12-25T03:30:00Z"); // 22:30 on the 24th in Bogotá
+  assert.deepEqual(Object.keys(parseWatch({ kcal: 600 }, late, { zone: "America/Bogota" }).days), ["2026-12-24"]);
+  assert.deepEqual(Object.keys(parseWatch({ kcal: 600 }, late).days), ["2026-12-25"], "no zone anywhere: the UTC day");
+  assert.deepEqual(Object.keys(parseWatch({ kcal: 600, timezone: "Asia/Tokyo" }, late, { zone: "America/Bogota" }).days), ["2026-12-25"], "the delivery's own zone comes first");
+  // only one of the two, text instead of numbers, other names
+  assert.deepEqual(parseWatch({ steps: "8.123" }, NOW, { zone: "America/Bogota" }).days, { "2026-12-24": { kcal: [], steps: [[day0, NOW, 8123]] } });
+  assert.deepEqual(parseWatch({ activeEnergy: "412,3 kcal", pasos: "8123" }, NOW, { zone: "America/Bogota" }).days, { "2026-12-24": { kcal: [[day0, NOW, 412.3]], steps: [[day0, NOW, 8123]] } });
+  // a date of its own: the time with its offset, or just the day
+  const withOffset = parseWatch({ kcal: 300, date: "2026-12-24T09:15:00-06:00" }, NOW);
+  assert.deepEqual(withOffset.days, { "2026-12-24": { kcal: [[Date.parse("2026-12-24T06:00:00Z"), Date.parse("2026-12-24T15:15:00Z"), 300]], steps: [] } });
+  const bare = parseWatch({ kcal: 512, steps: 9000, date: "2026-12-23" }, NOW, { zone: "America/Bogota" });
+  assert.deepEqual(bare.days, { "2026-12-23": { kcal: [[day0 - 864e5, day0 - 1000, 512]], steps: [[day0 - 864e5, day0 - 1000, 9000]] } }, "a past day: its whole length");
+  // yesterday's final figures along with today's
+  const both = parseWatch({ kcal: 100, steps: 2000, kcal_yesterday: 640, steps_yesterday: 11000 }, NOW, { zone: "America/Bogota" });
+  assert.deepEqual(both.days["2026-12-23"], { kcal: [[day0 - 864e5, day0 - 1000, 640]], steps: [[day0 - 864e5, day0 - 1000, 11000]] });
+  assert.deepEqual(parseWatch({ kcal: 100, yesterday: { kcal: 640, steps: 11000 } }, NOW, { zone: "America/Bogota" }).days["2026-12-23"], both.days["2026-12-23"]);
+  // nonsense is left out
+  for (const junk of [{ kcal: 0 }, { kcal: -40 }, { kcal: 50000 }, { steps: 900000 }, { kcal: "none" }, { kcal: 300, date: "2026-11-01" }, { kcal: 300, date: "2027-03-01" }]) {
+    assert.deepEqual(parseWatch(junk, NOW, { zone: "America/Bogota" }).days, {}, JSON.stringify(junk));
+  }
+  // and the Android app's lists are still lists, not totals
+  const android = parseWatch({ timezone: "America/Bogota", steps: [{ count: 500, start_time: "2026-12-24T08:00:00-05:00", end_time: "2026-12-24T09:00:00-05:00" }], active_calories: [] }, NOW);
+  assert.deepEqual(android.days, { "2026-12-24": { kcal: [], steps: [[Date.parse("2026-12-24T13:00:00Z"), Date.parse("2026-12-24T14:00:00Z"), 500]] } });
+});
+
+test("a Shortcut's deliveries through the day: one line for the day, the latest total stands", async () => {
+  reset();
+  const { key } = await watchOp("watchLink", "mibaby");
+  const now = Date.now();
+  const zone = "America/Bogota";
+  const today = new Date(now + zoneOffsetMs(zone, now)).toISOString().slice(0, 10);
+  const post = async (body) => { const res = mockRes(); await quiet(() => syncHandler({ method: "POST", url: `/api/sync?watch=${key}&tz=${zone}`, headers: {}, body }, res)); return res; };
+
+  const first = await post({ kcal: 120.6, steps: 2400 });
+  assert.equal(first.code, 200);
+  assert.deepEqual(first.body, { ok: true, workouts: 0, added: 0, updated: 1, days: [{ day: today, kcal: 121, steps: 2400 }] });
+  assert.equal(DB.snapcal_exercise.length, 1);
+  const row = DB.snapcal_exercise[0];
+  assert.equal(row.owner, "mibaby");
+  assert.equal(row.day, today);
+  assert.equal(row.id, dayId("mibaby", today));
+  assert.equal(row.data.kind, "day");
+  assert.equal(row.data.source, "watch");
+  assert.equal(row.data.caloriesBurned, 121);
+  assert.equal(row.data.steps, 2400);
+  assert.equal(new Date(row.data.timestamp + zoneOffsetMs(zone, now)).toISOString().slice(0, 10), today, "its time is inside her day");
+
+  // later the same day: more of both; the same line, the new totals (not the two added up)
+  await new Promise((r) => setTimeout(r, 5));
+  const second = await post({ kcal: 388, steps: 7900 });
+  assert.deepEqual(second.body.days, [{ day: today, kcal: 388, steps: 7900 }]);
+  assert.equal(DB.snapcal_exercise.length, 1);
+  assert.equal(DB.snapcal_exercise[0].data.caloriesBurned, 388);
+  assert.equal(DB.snapcal_exercise[0].data.steps, 7900);
+
+  // only the calories this time (the steps action failed, say): the steps stay
+  await new Promise((r) => setTimeout(r, 5));
+  await post({ kcal: 402 });
+  assert.equal(DB.snapcal_exercise[0].data.caloriesBurned, 402);
+  assert.equal(DB.snapcal_exercise[0].data.steps, 7900);
+
+  // the same numbers again change nothing
+  await new Promise((r) => setTimeout(r, 5));
+  const stamp = DB.snapcal_exercise[0].updated_at;
+  const again = await post({ kcal: 402 });
+  assert.equal(again.body.updated, 0);
+  assert.equal(DB.snapcal_exercise[0].updated_at, stamp);
+
+  // what is kept about the delivery: the names in it, never the numbers
+  const link = DB.snapcal_watch[0];
+  assert.deepEqual(link.summary.shape, { kcal: "number" });
+  assert.equal(link.summary.understood, true);
+  assert.ok(!JSON.stringify(link.summary).includes("402"));
+
+  // something that can't be read says so to whoever is setting the Shortcut up, and changes nothing
+  const lost = await post({ energia: "mucha" });
+  assert.equal(lost.code, 200);
+  assert.match(lost.body.message, /kcal/);
+  assert.equal(DB.snapcal_exercise[0].data.caloriesBurned, 402);
+  assert.equal(DB.snapcal_watch[0].summary.understood, false);
+  assert.deepEqual(DB.snapcal_watch[0].summary.shape, { energia: "string" });
+});
+
+test("the names in a delivery are kept, never its values", () => {
+  const shape = shapeOf({ timezone: "America/Bogota", data: { metrics: [{ name: "secret-1" }], workouts: [] }, exercise: [{ type: "56", start_time: "x", metadata: { id: "secret-2" } }], steps: [], kcal: 412, note: "secret-3" });
+  assert.deepEqual(shape, { timezone: "string", data: { keys: ["metrics", "workouts"] }, exercise: { list: 1, keys: ["type", "start_time", "metadata"] }, steps: { list: 0, keys: "undefined" }, kcal: "number", note: "string" });
+  assert.ok(!JSON.stringify(shape).includes("secret"));
+  assert.deepEqual(shapeOf(null), {});
+  assert.deepEqual(shapeOf("text"), {});
 });

@@ -12,6 +12,10 @@
 //     { exercise: [{ type, start_time, end_time, duration_seconds, metadata: { id } }],
 //       active_calories: [{ calories, start_time, end_time }], timezone }       (HC Webhook)
 //     { workouts: [{ type, start, end?, minutes?, kcal? }] }                    (simple shape)
+//     { kcal: 412, steps: 8123 }      today's totals so far, as two numbers     (an iPhone Shortcut)
+//       optional: date ("2026-12-26" or a time with its offset), kcal_yesterday, steps_yesterday
+//   The link may carry the person's time zone (&tz=America/Chicago; the app adds it): it says
+//   which day "today" is for a delivery that doesn't.
 //   POST /api/sync { op: "watchLink" }    -> { ok, key, lastSeen, summary }      <- the app, signed in
 //   POST /api/sync { op: "watchReset" }   -> the same, with a new key (the old link stops working)
 //
@@ -85,6 +89,51 @@ export function numberOf(v) {
   return m ? Number(m[0].replace(",", ".")) : NaN;
 }
 
+/**
+ * A whole day's figure sent as one value, as an iPhone Shortcut does: 8123, "8123", "8123.0",
+ * "412.337" (calories), and a phone that writes thousands its own way: "8,123", "8.123" (a
+ * Spanish phone), "1,234.5", "1.234,5". Steps are whole numbers, so a lone group of three
+ * digits is thousands; for calories it is thousands only while that is a believable day
+ * ("1.234" is 1234, "412.337" is 412.337). NaN when there is no number.
+ */
+export function totalOf(v, kind) {
+  if (typeof v === "number") return v;
+  if (typeof v !== "string") return NaN;
+  const s = v.replace(/[^\d.,]/g, "");
+  if (!/\d/.test(s)) return NaN;
+  const dot = s.lastIndexOf(".");
+  const comma = s.lastIndexOf(",");
+  if (dot !== -1 && comma !== -1) { // both marks: the later one is the decimal mark
+    const dec = Math.max(dot, comma);
+    return Number(`${s.slice(0, dec).replace(/[.,]/g, "")}.${s.slice(dec + 1).replace(/[.,]/g, "")}`);
+  }
+  if (/^\d{1,3}([.,]\d{3})+$/.test(s)) {
+    const whole = Number(s.replace(/[.,]/g, ""));
+    const groups = s.split(/[.,]/).length - 1;
+    if (kind === "steps" || groups > 1 || whole <= 9999) return whole;
+  }
+  return Number(s.replace(",", "."));
+}
+
+/** A time zone name this server knows ("America/Chicago"), or "". A link's "+" arrives as a space. */
+export function zoneName(v) {
+  const s = String(v ?? "").trim().replace(/ /g, "+");
+  if (!/^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+){0,2}$/.test(s) || s.length > 40) return "";
+  try { new Intl.DateTimeFormat("en-US", { timeZone: s }); return s; } catch { return ""; }
+}
+
+/** How far a zone's clock is ahead of UTC at a moment, in ms (0 for no zone or one this server doesn't know). */
+export function zoneOffsetMs(zone, ms) {
+  if (!zone || zone === "UTC") return 0;
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(new Date(ms));
+    const n = (type) => Number(parts.find((x) => x.type === type)?.value);
+    return Date.UTC(n("year"), n("month") - 1, n("day"), n("hour"), n("minute"), n("second")) - Math.floor(ms / 1000) * 1000;
+  } catch {
+    return 0;
+  }
+}
+
 /** Minutes from minutes, seconds, or a "1:02:30" / "45:10" duration. NaN when there is none. */
 export function minutesOf(w) {
   const direct = numberOf(w.minutes ?? w.duration_min ?? w.durationMinutes);
@@ -115,8 +164,8 @@ export function localDay(raw, ms, zone) {
  * and active-calorie readings [start, end, kcal]. Anything malformed, too old, in the future
  * or absurd is left out.
  */
-export function parseWatch(body, now = Date.now()) {
-  const zone = typeof body?.timezone === "string" ? body.timezone : typeof body?.tz === "string" ? body.tz : "";
+export function parseWatch(body, now = Date.now(), { zone: linkZone = "" } = {}) {
+  const zone = typeof body?.timezone === "string" ? body.timezone : typeof body?.tz === "string" ? body.tz : linkZone;
   const list = (v) => (Array.isArray(v) ? v : v && typeof v === "object" ? [v] : []);
   const when = (v) => {
     if (typeof v === "number") return v > 1e11 ? v : v * 1000; // ms, or seconds
@@ -168,7 +217,53 @@ export function parseWatch(body, now = Date.now()) {
   };
   file(body?.active_calories, (c) => c?.calories ?? c?.kcal, 10000, "kcal");
   file(body?.steps, (c) => c?.count ?? c?.steps, 200000, "steps");
+
+  // The day's totals so far as two plain numbers (an iPhone Shortcut: Health's sum for today).
+  // Each is a reading from the start of that day to now, so a later one replaces an earlier one.
+  const plain = (keys, from = body) => { for (const k of keys) { const v = from?.[k]; if (typeof v === "number" || typeof v === "string") return v; } return undefined; };
+  const KCAL = ["kcal", "active_kcal", "activeKcal", "active_energy", "activeEnergy", "active_calories", "activeCalories", "calories", "energy", "calorias"];
+  const STEPS = ["steps", "step_count", "stepCount", "pasos"];
+  const rawAt = plain(["date", "day", "at", "time", "timestamp"]);
+  const text = typeof rawAt === "string" ? rawAt.trim() : "";
+  const bareDay = /^\d{4}-\d{2}-\d{2}$/.test(text);
+  const at = bareDay || rawAt === undefined ? now : when(rawAt);
+  const sent = Number.isFinite(at) && at <= now + 3600 * 1000 ? Math.min(at, now) : now;
+  const stated = /([+-])(\d{2}):?(\d{2})$/.exec(text); // the time's own offset, when it has one
+  const offset = stated && !bareDay ? (stated[1] === "-" ? -1 : 1) * (Number(stated[2]) * 60 + Number(stated[3])) * 60000 : zoneOffsetMs(zone, sent);
+  const day = bareDay ? text : new Date(sent + offset).toISOString().slice(0, 10);
+  const dayStart = Date.parse(`${day}T00:00:00Z`) - offset;
+  const DAY = 24 * 3600 * 1000;
+  const total = (value, max, kind, theDay, start, end) => {
+    if (!Number.isFinite(value) || value <= 0 || value > max || !Number.isFinite(start) || start < now - OLDEST_MS || start > now + 3600 * 1000 || end <= start) return;
+    ((days[theDay] ??= { kcal: [], steps: [] })[kind]).push([start, end, Math.round(value * 10) / 10]);
+  };
+  const untilNow = Math.min(Math.max(sent, dayStart + 60000), dayStart + DAY - 1000);
+  total(totalOf(plain(KCAL), "kcal"), 10000, "kcal", day, dayStart, untilNow);
+  total(totalOf(plain(STEPS), "steps"), 200000, "steps", day, dayStart, untilNow);
+  // yesterday's final figures, if the Shortcut sends them too: what happened after its last run of the day
+  const before = body?.yesterday && typeof body.yesterday === "object" ? body.yesterday : null;
+  const dayBefore = new Date(Date.parse(`${day}T00:00:00Z`) - DAY).toISOString().slice(0, 10);
+  total(totalOf(plain(["kcal_yesterday", "kcalYesterday", "yesterday_kcal"]) ?? plain(KCAL, before), "kcal"), 10000, "kcal", dayBefore, dayStart - DAY, dayStart - 1000);
+  total(totalOf(plain(["steps_yesterday", "stepsYesterday", "yesterday_steps"]) ?? plain(STEPS, before), "steps"), 200000, "steps", dayBefore, dayStart - DAY, dayStart - 1000);
   return { workouts, buckets, days };
+}
+
+/**
+ * The names in a delivery, never its values: each top-level key with what kind of thing it holds
+ * and, for a list or an object, the keys of its first item. Kept with the link's last delivery so
+ * a phone app whose format isn't known yet can be understood from what it sent.
+ */
+export function shapeOf(body) {
+  const out = {};
+  if (!body || typeof body !== "object") return out;
+  const name = (k) => String(k).slice(0, 40);
+  for (const k of Object.keys(body).slice(0, 16)) {
+    const v = body[k];
+    if (Array.isArray(v)) out[name(k)] = { list: v.length, keys: v[0] && typeof v[0] === "object" ? Object.keys(v[0]).slice(0, 16).map(name) : typeof v[0] };
+    else if (v && typeof v === "object") out[name(k)] = { keys: Object.keys(v).slice(0, 16).map(name) };
+    else out[name(k)] = typeof v;
+  }
+  return out;
 }
 
 /**
@@ -283,6 +378,13 @@ async function upsertRows(rows) {
   if (!res.ok) throw new Error(`Supabase snapcal_exercise write failed (${res.status})`);
 }
 
+/** The time zone a link carries (&tz=America/Chicago), or "". */
+export function watchZoneOf(req) {
+  let fromUrl = "";
+  try { fromUrl = new URL(req.url ?? "", "https://x").searchParams.get("tz") ?? ""; } catch { /* no usable url */ }
+  return zoneName(req.query?.tz ?? fromUrl);
+}
+
 /** The key a request carries: ?watch=… in the link, or an x-api-key header. "" when there is none. */
 export function watchKeyOf(req) {
   let fromUrl = "";
@@ -292,13 +394,13 @@ export function watchKeyOf(req) {
 }
 
 /** A delivery from the phone's app. Answers with what it did, never with anything about the person. */
-export async function watchIn(key, body) {
+export async function watchIn(key, body, { zone = "" } = {}) {
   if (!KEY_RE.test(key)) return { status: 401, body: fail("unauthorized", "This link isn't valid.") };
   const [link] = await select("snapcal_watch", { select: "owner,recent", key: `eq.${key}`, limit: "1" });
   if (!link) return { status: 401, body: fail("unauthorized", "This link isn't valid any more.") };
   const owner = link.owner;
   const now = Date.now();
-  const { workouts, buckets, days } = parseWatch(body, now);
+  const { workouts, buckets, days } = parseWatch(body, now, { zone });
   const recent = mergeBuckets(link.recent, buckets, now);
 
   // what is already there: this delivery's workouts, and the last days' ones still waiting for their calories
@@ -340,6 +442,7 @@ export async function watchIn(key, body) {
   // (a workout's own day is looked at too: it may already have its figure from an earlier delivery)
   const dayKeys = [...new Set([...Object.keys(days), ...workouts.map((w) => w.day)])].filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(0, 16);
   let dayRows = 0;
+  const saved = []; // what each day now stands at, told back to the sender (the numbers it sent, added up)
   if (dayKeys.length) {
     const there = await select("snapcal_exercise", { select: "id,day,data", owner: `eq.${owner}`, day: `in.(${dayKeys.join(",")})`, limit: "500" });
     const withFigure = new Set();
@@ -351,6 +454,7 @@ export async function watchIn(key, body) {
       }, now);
       if (!entry) continue;
       if (entry.caloriesBurned > 0) withFigure.add(day);
+      if (days[day]) saved.push({ day, kcal: entry.caloriesBurned, steps: entry.steps });
       if (old?.watch?.fp === entry.watch.fp) continue; // nothing new about that day
       rows.push({ owner, id: entry.id, day, data: entry, updated_at: stamp });
       dayRows += 1;
@@ -370,10 +474,15 @@ export async function watchIn(key, body) {
     }
   }
   await upsertRows(rows);
-  const summary = { at: stamp, workouts: workouts.length, added, updated: rows.length - added, days: dayRows, readings: buckets.length, types: [...new Set(workouts.map((w) => w.type))].slice(0, 6), keys: Object.keys(body ?? {}).slice(0, 20) };
+  const understood = workouts.length > 0 || buckets.length > 0 || saved.length > 0;
+  const summary = { at: stamp, workouts: workouts.length, added, updated: rows.length - added, days: dayRows, readings: buckets.length, types: [...new Set(workouts.map((w) => w.type))].slice(0, 6), keys: Object.keys(body ?? {}).slice(0, 20), shape: shapeOf(body), understood };
   await patch("snapcal_watch", { owner: `eq.${owner}` }, { last_seen: stamp, summary, recent });
-  console.log("[watch]", JSON.stringify({ who: owner, workouts: workouts.length, added, updated: rows.length - added, days: dayRows, readings: buckets.length, keys: summary.keys }));
-  return { status: 200, body: { ok: true, workouts: workouts.length, added, updated: rows.length - added } };
+  console.log("[watch]", JSON.stringify({ who: owner, workouts: workouts.length, added, updated: rows.length - added, days: dayRows, readings: buckets.length, keys: summary.keys, understood }));
+  const out = { ok: true, workouts: workouts.length, added, updated: rows.length - added };
+  if (saved.length) out.days = saved.sort((a, b) => (a.day < b.day ? 1 : -1)).slice(0, 3);
+  // someone setting up a Shortcut sees this reply on their screen: say so when nothing could be read
+  if (!understood) out.message = "Nothing in that could be read. Send today's totals as numbers, for example {\"kcal\": 412, \"steps\": 8123}.";
+  return { status: 200, body: out };
 }
 
 /** The signed-in person's own link: made the first time it's asked for; "watchReset" replaces it. */
